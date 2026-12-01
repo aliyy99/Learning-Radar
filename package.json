@@ -1,0 +1,12 @@
+{
+  "name": "learning-radar",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Learning Radar — root scripts that manage the backend and frontend together",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "test": "node scripts/test.mjs",
+    "setup": "cd backend && python -m venv .venv && .venv\\Scripts\\python -m pip install -r requirements.txt && cd ../frontend && npm install"
+  }
+}

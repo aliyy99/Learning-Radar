@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Evidence strength (sequential single hue — validated ordinal ramp) */
+  --color-ev-followup: #84b9f3;
+  --color-ev-likely: #2370cd;
+  --color-ev-confirmed: #0e3d7e;
+  --color-brand: #1b64be;
+  --color-brand-dark: #0e3d7e;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+}

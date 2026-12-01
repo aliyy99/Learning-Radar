@@ -1,0 +1,53 @@
+// Backend API client. All requests go to /api on the same origin (Vite proxy).
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request(path, { method = 'GET', body, params } = {}) {
+  let url = `/api${path}`
+  if (params) {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null))
+    if ([...qs].length) url += `?${qs}`
+  }
+  let res
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new ApiError('Cannot reach the server. Is the backend running? (uvicorn, port 8000)', 0)
+  }
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    let msg = data?.detail ?? `Request failed (${res.status})`
+    if (Array.isArray(msg)) msg = msg.map((d) => d.msg).join('; ')
+    throw new ApiError(msg, res.status)
+  }
+  return data
+}
+
+export const api = {
+  health: () => request('/health'),
+  listClasses: () => request('/classes'),
+  createClass: (payload) => request('/classes', { method: 'POST', body: payload }),
+  listStudents: (classId) => request(`/classes/${classId}/students`),
+  createStudent: (payload) => request('/students', { method: 'POST', body: payload }),
+  questionBank: () => request('/question-bank'),
+  listAssessments: (classId) => request('/assessments', { params: { class_id: classId } }),
+  createAssessment: (payload) => request('/assessments', { method: 'POST', body: payload }),
+  getAssessment: (id) => request(`/assessments/${id}`),
+  getAnswers: (id) => request(`/assessments/${id}/answers`),
+  getDemoAnswers: (id) => request(`/assessments/${id}/demo-answers`),
+  saveAnswers: (assessmentId, answers) =>
+    request('/answers/bulk', { method: 'POST', body: { assessment_id: assessmentId, answers } }),
+  runDiagnosis: (id) => request(`/diagnosis/${id}`, { method: 'POST' }),
+  getDiagnoses: (id, studentId) => request(`/diagnosis/${id}`, { params: { student_id: studentId } }),
+  getDashboard: (id) => request(`/dashboard/${id}`),
+  misconceptions: () => request('/misconceptions'),
+}
