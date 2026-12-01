@@ -70,6 +70,7 @@ export function formatDate(iso) {
 }
 
 export const SOURCE_LABEL = {
-  rule: 'Rule-based',
-  llm: 'AI-assisted',
+  llm: 'AI',
+  blank: 'Blank answer',
+  failed: 'Not analyzed',
 }

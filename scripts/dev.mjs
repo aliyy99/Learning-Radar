@@ -51,7 +51,7 @@ for (const [port, label] of [
 }
 if (problems.length) fail(problems.join('\n\n'))
 if (!existsSync(path.join(BACKEND, '.env'))) {
-  console.log(dim('ⓘ No backend/.env — AI layer disabled, analyses are rule-based (see .env.example).'))
+  console.log(dim('⚠ No backend/.env — AI is not configured, so analyses cannot run (see .env.example).'))
 }
 
 // --- 2-3. Start the processes -----------------------------------------------

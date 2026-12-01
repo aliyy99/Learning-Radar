@@ -93,7 +93,7 @@ export function ConfidenceMeter({ value }) {
   if (value === null || value === undefined) return <span className="text-xs text-slate-500">Confidence: —</span>
   const p = Math.round(value * 100)
   return (
-    <div className="flex items-center gap-2" title="Rule-based heuristic confidence estimate — not measured diagnostic accuracy.">
+    <div className="flex items-center gap-2" title="The AI's own confidence estimate — not measured diagnostic accuracy.">
       <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">
         <div className="h-full rounded-full bg-ev-likely" style={{ width: `${p}%` }} />
       </div>
@@ -102,21 +102,14 @@ export function ConfidenceMeter({ value }) {
   )
 }
 
-export function AnalysisModeBadge({ mode }) {
-  const hybrid = mode === 'hybrid'
+export function AnalysisModeBadge() {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 ${
-        hybrid ? 'bg-violet-50 text-violet-800 ring-violet-200' : 'bg-slate-100 text-slate-700 ring-slate-300'
-      }`}
-      title={
-        hybrid
-          ? 'Rule-based engine + LLM interpretation'
-          : 'LLM layer disabled; all diagnoses were produced by deterministic rules.'
-      }
+      className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-800 ring-1 ring-violet-200"
+      title="Every answer was analyzed by AI; the error categories were created by AI from this class's answers."
     >
-      <span aria-hidden>{hybrid ? '✦' : '⚙'}</span>
-      {hybrid ? 'Hybrid analysis (rules + AI)' : 'Rule-based analysis'}
+      <span aria-hidden>✦</span>
+      AI analysis
     </span>
   )
 }

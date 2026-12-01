@@ -26,14 +26,17 @@ function RecommendationCard({ rec, groups, assessmentId }) {
           </span>
         </div>
         <h2 className="mt-2 text-lg font-semibold text-slate-900">{rec.title}</h2>
+        {rec.description && <p className="mt-1 text-sm text-slate-600">{rec.description}</p>}
         <p className="mt-1 text-sm text-slate-700">{rec.message}</p>
       </header>
       <div className="grid gap-5 p-5 md:grid-cols-3">
         <div className="space-y-3 text-sm md:col-span-2">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Recommended teaching method</p>
-            <p className="mt-1 text-slate-800">{rec.method}</p>
-          </div>
+          {rec.method && (
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Recommended teaching method</p>
+              <p className="mt-1 text-slate-800">{rec.method}</p>
+            </div>
+          )}
           <div>
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Activity steps</p>
             <ol className="mt-1 list-decimal space-y-1 pl-5 text-slate-800">
@@ -42,34 +45,38 @@ function RecommendationCard({ rec, groups, assessmentId }) {
               ))}
             </ol>
           </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Suggested questions for a follow-up assessment</p>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-800">
-              {rec.followup_questions.map((q) => (
-                <li key={q}>{q}</li>
-              ))}
-            </ul>
-          </div>
+          {rec.followup_questions.length > 0 && (
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Suggested questions for a follow-up assessment</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-800">
+                {rec.followup_questions.map((q) => (
+                  <li key={q}>{q}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
         <div className="space-y-4 text-sm">
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="text-xs text-slate-500">Duration</p>
-              <p className="text-lg font-semibold tabular-nums">{rec.duration_minutes} min</p>
+              <p className="text-lg font-semibold tabular-nums">{rec.duration_minutes ? `${rec.duration_minutes} min` : '—'}</p>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="text-xs text-slate-500">Students</p>
               <p className="text-lg font-semibold tabular-nums">{rec.student_count}</p>
             </div>
           </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Required materials</p>
-            <ul className="mt-1 space-y-0.5 text-slate-800">
-              {rec.materials.map((m) => (
-                <li key={m}>• {m}</li>
-              ))}
-            </ul>
-          </div>
+          {rec.materials.length > 0 && (
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Required materials</p>
+              <ul className="mt-1 space-y-0.5 text-slate-800">
+                {rec.materials.map((m) => (
+                  <li key={m}>• {m}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div>
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Recommended students</p>
             <div className="mt-1 flex flex-wrap gap-1.5">
@@ -107,7 +114,7 @@ export default function RecommendationsPage() {
       <PageHeader
         eyebrow={`${d.assessment.class_name} · ${d.assessment.topic}`}
         title="Teaching recommendations"
-        subtitle="Actionable activities per error category based on the diagnosis results. Adapt the recommendations to your class context."
+        subtitle="Activities written by AI for each error category found in this class. Review them and adapt them to your class context."
         actions={
           <>
             <ButtonLink variant="secondary" to={`/assessments/${assessmentId}/diagnosis`}>

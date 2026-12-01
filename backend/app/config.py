@@ -21,12 +21,15 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-4-hydrogen"
     # Fallbacks tried in order while the primary model is busy/unreachable (comma-separated; empty = no fallback)
     llm_fallback_models: str = "gemini-3.8-flash,gemini-3.7-flash"
-    llm_timeout_seconds: float = 60.0
+    # One call analyzes a whole batch of answers, so it can take longer than a single-answer call
+    llm_timeout_seconds: float = 120.0
+    # How many students' answers to one question are sent to the LLM in a single call
+    llm_batch_size: int = 30
     # Free tier protection
-    llm_max_calls_per_run: int = 10
+    llm_max_calls_per_run: int = 15
     llm_min_interval_seconds: float = 4.0
-    # Total time allotted to AI in one analysis; if exceeded, the rest are rule-based
-    llm_run_budget_seconds: float = 180.0
+    # Total time allotted to AI in one analysis; answers not reached in time are marked as not analyzed
+    llm_run_budget_seconds: float = 300.0
 
     frontend_origin: str = "http://localhost:5173"
 

@@ -6,15 +6,12 @@ import httpx
 import pytest
 
 from app.services.ai_service import (
-    AIRequest, AIService, GeminiProvider, LLMProvider, LLMRateLimited, LLMUnavailable,
+    AIRequest, AIService, AnswerItem, GeminiProvider, LLMProvider, LLMRateLimited, LLMUnavailable,
 )
+from tests.fakes import category, diag
 
 FAKE_KEY = "test-key-123"
-VALID = {
-    "student_id": "A01", "question_id": "Q2", "misconception_code": "M04",
-    "evidence": "Numerators and denominators were added.", "explanation": "Possible confusion about the addition rule.",
-    "confidence": 0.7, "status": "likely_misconception", "recommended_intervention": "Fraction strips.",
-}
+VALID = {"question_id": "Q2", "new_categories": [category()], "diagnoses": [diag()]}
 
 
 def gemini(handler, fallbacks=()):
@@ -26,8 +23,8 @@ def ok_response(text):
     return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}]})
 
 
-def req(answer="4/10", reasoning="That's what I got."):
-    return AIRequest("A01", "Q2", "3/5 + 1/5 = ?", "4/5", answer, reasoning, "objective", ["M04"], "M04 / needs_followup")
+def req(answer="4/10", reasoning="That's what I got.", ref="A01"):
+    return AIRequest("Q2", "3/5 + 1/5 = ?", "4/5", [AnswerItem(ref, answer, reasoning)], learning_objective="objective")
 
 
 def test_request_shape_and_success():
@@ -40,11 +37,11 @@ def test_request_shape_and_success():
         return ok_response(json.dumps(VALID, ensure_ascii=False))
 
     text = gemini(handler).complete_json("system", "user")
-    assert json.loads(text)["misconception_code"] == "M04"
+    assert json.loads(text)["diagnoses"][0]["category_code"] == "C1"
     assert seen["url"].endswith("/v1beta/models/gemini-test:generateContent")
     assert seen["key"] == FAKE_KEY and FAKE_KEY not in seen["url"]  # key is not in the URL
     assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
-    assert seen["body"]["generationConfig"]["responseJsonSchema"]["required"]
+    assert "diagnoses" in seen["body"]["generationConfig"]["responseJsonSchema"]["required"]
     assert "temperature" not in seen["body"]["generationConfig"]  # model default
     assert seen["body"]["systemInstruction"]["parts"][0]["text"] == "system"
 
@@ -92,7 +89,7 @@ def test_empty_key_rejected():
 def test_end_to_end_through_ai_service():
     svc = AIService(gemini(lambda r: ok_response(json.dumps(VALID))), min_interval=0)
     out = svc.analyze(req())
-    assert out is not None and out.status == "likely_misconception"
+    assert out is not None and out.diagnoses[0].status == "likely_misconception"
     assert svc.stats.successes == 1
 
 
@@ -148,9 +145,12 @@ def test_identical_requests_use_cache():
     p = Scripted()
     AIService(p, min_interval=0).analyze(req())
     svc2 = AIService(p, min_interval=0)  # new analysis run
-    out = svc2.analyze(AIRequest("A09", "Q2", "3/5 + 1/5 = ?", "4/5", "4/10", "That's what I got.", "objective", ["M04"], "M04 / needs_followup"))
+    out = svc2.analyze(req())
     assert p.calls == 1 and svc2.stats.cache_hits == 1
-    assert out.student_id == "A09"
+    assert out.diagnoses[0].student_id == "A01"
+    # A different batch is not served from the cache
+    svc2.analyze(req(ref="A09"))
+    assert p.calls == 2
 
 
 def test_repeated_failures_stop_calls():
@@ -190,7 +190,7 @@ def test_503_retries_same_model_once_then_falls_back():
         return ok_response(json.dumps(VALID))
 
     p = gemini(handler, fallbacks=["gemini-backup"])
-    assert json.loads(p.complete_json("s", "u"))["status"] == "likely_misconception"
+    assert json.loads(p.complete_json("s", "u"))["diagnoses"][0]["status"] == "likely_misconception"
     assert calls == ["gemini-test", "gemini-test", "gemini-backup"]
     assert p.last_model_used == "gemini-backup"
 

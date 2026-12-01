@@ -5,20 +5,19 @@ from collections import defaultdict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..data.misconceptions import MISCONCEPTIONS
-from ..data.question_bank import QUESTION_BANK_BY_KEY
 from ..models import Assessment, Diagnosis, StudentAnswer
-from . import rule_engine as re_
-from .grouping_service import STATUS_RANK, build_groups, strongest_status_by_code
+from . import statuses as ST
+from .grouping_service import NEEDS_INFO_KEY, build_groups, strongest_status_by_code, students_needing_info
+from .statuses import STATUS_RANK
 from .recommendation_service import build_recommendations
 
 DISCLAIMERS = [
     "Diagnoses are hypotheses about possible misconceptions, not definitive judgments. The final decision belongs to the teacher.",
-    "Confidence scores are rule-based heuristic estimates, not measured diagnostic accuracy.",
+    "Error categories and confidence scores are produced by AI for this assessment; they are estimates, not measured diagnostic accuracy.",
     "Groups are not a permanent trait of the student; they only show the learning need in this assessment.",
 ]
 
-_STATUS_KEY = {re_.CONFIRMED: "confirmed", re_.LIKELY: "likely", re_.FOLLOWUP: "followup"}
+_STATUS_KEY = {ST.CONFIRMED: "confirmed", ST.LIKELY: "likely", ST.FOLLOWUP: "followup"}
 
 
 def diagnosis_rows(db: Session, assessment: Assessment) -> list[Diagnosis]:
@@ -33,6 +32,11 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
     s_by_id = {s["id"]: s for s in students}
 
     rows = diagnosis_rows(db, assessment)
+    categories = [
+        {"code": c.code, "name": c.name, "description": c.description, "activity": c.activity or {}}
+        for c in assessment.categories
+    ]
+    cat_name = {c["code"]: c["name"] for c in categories}
     answers = db.scalars(select(StudentAnswer).where(StudentAnswer.question_id.in_(q_by_id.keys()))).all()
     answered_students = {a.student_id for a in answers}
 
@@ -50,18 +54,18 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
     analyzed = sorted({d["student_id"] for d in diag_dicts})
     analyzed_set = set(analyzed)
     strongest = strongest_status_by_code(diag_dicts)
+    unclear = students_needing_info(diag_dicts)
 
     # Misconception distribution — at the student level, by strongest status
-    dist: dict[str, dict[str, int]] = {c: {"confirmed": 0, "likely": 0, "followup": 0, "unknown": 0, "total": 0} for c in MISCONCEPTIONS}
+    dist: dict[str, dict[str, int]] = {c: {"confirmed": 0, "likely": 0, "followup": 0, "unknown": 0, "total": 0} for c in cat_name}
     for codes in strongest.values():
         for code, st in codes.items():
+            if code not in dist:
+                continue
             key = _STATUS_KEY.get(st, "unknown")
             dist[code][key] += 1
             dist[code]["total"] += 1
-    distribution = [
-        {"code": c, "name": MISCONCEPTIONS[c]["name"], **dist[c]}
-        for c in MISCONCEPTIONS
-    ]
+    distribution = [{"code": c, "name": cat_name[c], **dist[c]} for c in cat_name]
 
     # Success map per question / concept
     by_q: dict[int, list[dict]] = defaultdict(list)
@@ -77,23 +81,22 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
         ds = by_q.get(q.id, [])
         code_counts: dict[str, int] = defaultdict(int)
         for d in ds:
-            if d["misconception_code"] and d["status"] != re_.NO_ISSUE:
+            if d["misconception_code"] and d["status"] != ST.NO_ISSUE:
                 code_counts[d["misconception_code"]] += 1
         total = len(ds)
-        qdef = QUESTION_BANK_BY_KEY.get(q.bank_key, {})
         question_stats.append(
             {
                 "question_id": q.id,
-                "label": qdef.get("label", f"Q{q.order}"),
+                "label": f"Q{q.order}",
                 "question_text": q.question_text,
                 "concept": q.concept,
                 "correct_answer": q.correct_answer,
                 "total": total,
                 "correct": correct_by_q.get(q.id, 0),
                 "success_rate": round(correct_by_q.get(q.id, 0) / total, 3) if total else None,
-                "flagged_correct": sum(1 for d in ds if d["status"] != re_.NO_ISSUE and (d["student_id"], d["question_id"]) in correct_set),
+                "flagged_correct": sum(1 for d in ds if d["status"] != ST.NO_ISSUE and (d["student_id"], d["question_id"]) in correct_set),
                 "misconceptions": [
-                    {"code": c, "name": MISCONCEPTIONS[c]["name"], "count": n}
+                    {"code": c, "name": cat_name.get(c, c), "count": n}
                     for c, n in sorted(code_counts.items(), key=lambda kv: -kv[1])
                 ],
             }
@@ -115,10 +118,11 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             continue
         cells = []
         for q in questions:
-            cell = matrix[sid].get(q.id, {"status": re_.UNKNOWN, "misconception_code": None, "confidence": None})
+            cell = matrix[sid].get(q.id, {"status": ST.UNKNOWN, "misconception_code": None, "confidence": None})
             cells.append({"question_id": q.id, "is_correct": (sid, q.id) in correct_set, **cell})
         codes = strongest.get(sid, {})
-        top = max(codes.values(), key=STATUS_RANK.__getitem__) if codes else re_.NO_ISSUE
+        candidates = list(codes.values()) + ([unclear[sid]] if sid in unclear else [])
+        top = max(candidates, key=STATUS_RANK.__getitem__) if candidates else ST.NO_ISSUE
         student_rows.append(
             {
                 **s,
@@ -126,22 +130,21 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
                 "question_count": len(questions),
                 "overall_status": top,
                 "findings": [
-                    {"code": c, "name": MISCONCEPTIONS[c]["name"], "status": st}
+                    {"code": c, "name": cat_name.get(c, c), "status": st}
                     for c, st in sorted(codes.items(), key=lambda kv: -STATUS_RANK[kv[1]])
                 ],
                 "cells": cells,
             }
         )
 
-    groups = build_groups(students, diag_dicts)
+    groups = build_groups(students, diag_dicts, categories)
     no_issue_count = next(g["count"] for g in groups if g["key"] == "no_issue")
-    followup_students = {d["student_id"] for d in diag_dicts if d["status"] in (re_.FOLLOWUP, re_.UNKNOWN)}
+    unclear_count = next(g["count"] for g in groups if g["key"] == NEEDS_INFO_KEY)
+    followup_students = {d["student_id"] for d in diag_dicts if d["status"] in (ST.FOLLOWUP, ST.UNKNOWN)}
     total_answers = len(answers)
     total_correct = sum(1 for a in answers if a.is_correct)
-    sources = {d["source"] for d in diag_dicts}
+    not_analyzed = sum(1 for d in diag_dicts if d["source"] == "failed")
     last = max((r.created_at for r in rows), default=None)
-
-    rec_counts = {c: dist[c] for c in MISCONCEPTIONS if c != "M06"}
 
     return {
         "assessment": {
@@ -160,16 +163,19 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             "analyzed_students": len(analyzed),
             "no_issue_students": no_issue_count,
             "students_with_findings": len(strongest),
+            "students_unclear": unclear_count,
+            "not_analyzed_answers": not_analyzed,
             "students_needing_followup": len(followup_students),
             "overall_success_rate": round(total_correct / total_answers, 3) if total_answers else None,
-            "analysis_mode": "hybrid" if "llm" in sources else "rule_based",
+            "analysis_mode": "llm",
             "analyzed_at": last.isoformat() if last else None,
         },
         "distribution": distribution,
         "question_stats": question_stats,
         "groups": groups,
         "students": student_rows,
-        "recommendations": build_recommendations(rec_counts, assessment.school_class.name),
+        "categories": categories,
+        "recommendations": build_recommendations(dist, categories, assessment.school_class.name),
         "disclaimers": DISCLAIMERS,
     }
 

@@ -31,11 +31,11 @@ function QuestionDiagnosis({ d }) {
         <div className="space-y-3 text-sm">
           <p className="text-slate-800">{d.question_text}</p>
           <div className="grid grid-cols-2 gap-3">
-            <div className={`rounded-lg p-3 ${d.is_correct ? 'bg-emerald-50' : 'bg-red-50'}`}>
+            <div className={`rounded-lg p-3 ${d.source === 'failed' ? 'bg-slate-50' : d.is_correct ? 'bg-emerald-50' : 'bg-red-50'}`}>
               <p className="text-xs text-slate-600">Student's answer</p>
               <p className="mt-0.5 font-mono text-lg font-semibold text-slate-900">
                 {d.student_answer || <span className="text-sm font-normal italic text-slate-400">blank</span>}
-                <span className="ml-2 text-sm">{d.is_correct ? '✓ correct' : '✗ wrong'}</span>
+                <span className="ml-2 text-sm">{d.source === 'failed' ? '— not analyzed' : d.is_correct ? '✓ correct' : '✗ wrong'}</span>
               </p>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">

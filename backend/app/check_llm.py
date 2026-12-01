@@ -11,7 +11,7 @@ import argparse
 import sys
 
 from .config import get_settings
-from .services.ai_service import AIRequest, AIService, GeminiProvider, ai_status
+from .services.ai_service import AIRequest, AIService, AnswerItem, GeminiProvider, ai_status
 
 
 def main() -> int:
@@ -42,15 +42,18 @@ def main() -> int:
     svc = AIService(min_interval=0, budget_seconds=0)
     out = svc.analyze(
         AIRequest(
-            anon_student_ref="A01",
-            question_id="Q2",
+            question_id="Q1",
             question_text="What is the result of 3/5 + 1/5?",
             correct_answer="4/5",
-            student_answer="4/10",
-            reasoning="That's what I got.",
-            learning_objective="Comparing fractions and adding fractions.",
-            target_codes=["M04"],
-            rule_hypothesis="M04 / needs_followup",
+            concept="Adding fractions with like denominators",
+            subject="Mathematics",
+            topic="Fractions",
+            grade=7,
+            learning_objective="Adding fractions.",
+            answers=[
+                AnswerItem("A01", "4/10", "I added the tops and the bottoms."),
+                AnswerItem("A02", "4/5", "3 fifths and 1 fifth make 4 fifths."),
+            ],
         )
     )
     if out is None:
@@ -59,7 +62,7 @@ def main() -> int:
             print(f"  - {n}")
         if svc.stats.unavailable:
             print("  The models are currently busy (HTTP 503) or not responding — a temporary issue on Google's side.")
-            print("  Try again in a few minutes; meanwhile the app keeps working with rule-based analysis.")
+            print("  Try again in a few minutes; the analysis cannot run until the models respond.")
         else:
             print("  See the warning logs above for details. For model names: python -m app.check_llm --models")
         return 1

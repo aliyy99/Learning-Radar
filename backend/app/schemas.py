@@ -37,14 +37,24 @@ class StudentOut(ORM):
 
 
 # --- Assessment ---
+class CustomQuestionIn(BaseModel):
+    """A question written by the teacher; the LLM analyzes its answers like any other question."""
+
+    question_text: str = Field(min_length=1, max_length=2000)
+    correct_answer: str = Field(min_length=1, max_length=200)
+    concept: str = Field(default="", max_length=200)
+
+
 class AssessmentCreate(BaseModel):
     class_id: int
     title: str | None = Field(default=None, max_length=200)
-    subject: str = "Mathematics"
-    topic: str = "Fractions"
+    subject: str = Field(default="Mathematics", min_length=1, max_length=100)
+    topic: str = Field(default="Fractions", min_length=1, max_length=100)
     learning_objective: str = Field(min_length=1)
-    # If left empty, all 5 diagnostic questions in the bank are used.
+    # Ready-made questions from the bank. If both this and custom_questions are left out, all bank questions are used.
     question_keys: list[str] | None = None
+    # Teacher-written questions, added after the bank questions.
+    custom_questions: list[CustomQuestionIn] = Field(default_factory=list, max_length=50)
 
 
 class QuestionOut(ORM):
@@ -54,7 +64,6 @@ class QuestionOut(ORM):
     question_text: str
     correct_answer: str
     concept: str
-    target_misconception_codes: list[str]
     label: str = ""
 
 
@@ -98,7 +107,6 @@ class BulkAnswersOut(BaseModel):
     assessment_id: int
     saved: int
     removed: int
-    correct: int
 
 
 # --- Diagnosis ---

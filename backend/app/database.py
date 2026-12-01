@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -32,3 +32,15 @@ def init_db() -> None:
     from . import models  # noqa: F401 — so the tables register with Base
 
     Base.metadata.create_all(bind=engine)
+    _migrate()
+
+
+def _migrate() -> None:
+    """Small in-place upgrades for databases created by older versions (keeps existing data)."""
+    insp = inspect(engine)
+    if "questions" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("questions")}
+        # The fixed, rule-engine error codes per question were removed (categories are now created by the LLM).
+        if "target_misconception_codes" in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE questions DROP COLUMN target_misconception_codes"))

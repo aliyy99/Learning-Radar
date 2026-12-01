@@ -49,5 +49,4 @@ export const api = {
   runDiagnosis: (id) => request(`/diagnosis/${id}`, { method: 'POST' }),
   getDiagnoses: (id, studentId) => request(`/diagnosis/${id}`, { params: { student_id: studentId } }),
   getDashboard: (id) => request(`/dashboard/${id}`),
-  misconceptions: () => request('/misconceptions'),
 }

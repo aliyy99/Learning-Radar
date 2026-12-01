@@ -141,7 +141,6 @@ function StudentMatrix({ data, assessmentId }) {
                   <div className="flex flex-wrap gap-1">
                     {s.findings.length === 0 && <span className="text-xs text-slate-400">—</span>}
                     {s.findings
-                      .filter((f) => f.code !== 'M06')
                       .slice(0, 2)
                       .map((f) => (
                         <span key={f.code} className="whitespace-nowrap text-xs text-slate-700">
@@ -200,7 +199,7 @@ export default function DiagnosisDashboardPage() {
               Edit answers
             </ButtonLink>
             <Button variant="secondary" onClick={run} disabled={running}>
-              {running ? 'Analyzing… (~30-60 s if AI is enabled)' : d.has_results ? '↻ Re-run analysis' : 'Start Analysis'}
+              {running ? 'AI is analyzing… (may take a few minutes)' : d.has_results ? '↻ Re-run analysis' : 'Start Analysis'}
             </Button>
             {d.has_results && <ButtonLink to={`/assessments/${assessmentId}/recommendations`}>Teaching recommendations →</ButtonLink>}
           </>
@@ -211,15 +210,17 @@ export default function DiagnosisDashboardPage() {
         {runInfo && (
           <div className="text-xs text-slate-500">
             <p>
-              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses ·{' '}
-              {runInfo.llm_enabled === false
-                ? 'LLM disabled, rule-based engine used'
-                : runInfo.analysis_mode === 'hybrid'
-                  ? `AI (${Object.keys(runInfo.llm_models_used ?? {}).join(', ') || runInfo.llm_provider}) interpreted ${runInfo.llm_used_for} diagnoses · ${runInfo.llm_calls} calls, ${runInfo.llm_failures} failed, ${runInfo.llm_cache_hits} from cache (rule result used for failures)`
-                  : runInfo.llm_calls > 0
-                    ? `AI enabled but no response received (${runInfo.llm_calls} calls, ${runInfo.llm_failures} failed); all diagnoses are rule-based`
-                    : 'AI enabled; there were no uncertain answers needing AI interpretation in this analysis'}
+              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses · AI (
+              {Object.keys(runInfo.llm_models_used ?? {}).join(', ') || runInfo.llm_provider}) analyzed {runInfo.llm_used_for} answers and created{' '}
+              {runInfo.categories_created} error categor{runInfo.categories_created === 1 ? 'y' : 'ies'} · {runInfo.llm_calls} calls,{' '}
+              {runInfo.llm_failures} failed, {runInfo.llm_cache_hits} from cache
             </p>
+            {runInfo.not_analyzed > 0 && (
+              <p className="text-amber-700">
+                ⚠ {runInfo.not_analyzed} answer(s) could not be analyzed in this run and are shown as “Not analyzed”. Re-run the analysis to
+                complete them.
+              </p>
+            )}
             {runInfo.llm_notes?.map((n) => (
               <p key={n} className="text-amber-700">⚠ {n}</p>
             ))}
@@ -241,13 +242,13 @@ export default function DiagnosisDashboardPage() {
           }
         >
           {s.students_with_answers > 0
-            ? `Answers are saved for ${s.students_with_answers} students. Run the diagnosis engine to see possible misconceptions.`
+            ? `Answers are saved for ${s.students_with_answers} students. Run the AI analysis to see possible misconceptions.`
             : 'Student answers are required for the analysis.'}
         </EmptyState>
       ) : (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <AnalysisModeBadge mode={s.analysis_mode} />
+            <AnalysisModeBadge />
             <p className="text-xs text-slate-500">Analyzed at: {formatDate(s.analyzed_at)}</p>
           </div>
 
@@ -262,10 +263,10 @@ export default function DiagnosisDashboardPage() {
           <div className="grid gap-6 xl:grid-cols-5">
             <Card
               title="Misconception distribution"
-              subtitle="Number of students, by evidence strength (each student is counted once per category)"
+              subtitle="Error categories created by AI from this class's answers; number of students by evidence strength (each student is counted once per category)"
               className="xl:col-span-3"
             >
-              <MisconceptionChart distribution={d.distribution} />
+              <MisconceptionChart distribution={d.distribution} unclear={s.students_unclear} />
             </Card>
             <Card title="Learning objective map" subtitle="Correct-answer rate per question / concept" className="xl:col-span-2">
               <QuestionMapChart stats={d.question_stats} />

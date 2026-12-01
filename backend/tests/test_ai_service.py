@@ -1,22 +1,24 @@
 import json
 
-from app.services.ai_service import AIRequest, AIService, LLMProvider, NullProvider, build_user_prompt, parse_llm_output
+from app.services.ai_service import (
+    AIRequest, AIService, AnswerItem, LLMProvider, NullProvider, build_user_prompt, parse_llm_output,
+)
+from tests.fakes import batch_payload, category, diag
 
-VALID = {
-    "student_id": "A01",
-    "question_id": "Q2",
-    "misconception_code": "M04",
-    "evidence": "The student added the numerator and denominator directly.",
-    "explanation": "This answer is consistent with misapplying the fraction addition rule.",
-    "confidence": 0.85,
-    "status": "likely_misconception",
-    "recommended_intervention": "Visual addition activity using fraction strips.",
-}
+VALID = json.loads(batch_payload(new_categories=[category()]))
+
+
+def req(**over):
+    base = dict(question_id="Q1", question_text="3/5 + 1/5 = ?", correct_answer="4/5",
+                answers=[AnswerItem("A01", "4/10", "I added them.")])
+    base.update(over)
+    return AIRequest(**base)
 
 
 def test_parse_valid_json():
     out = parse_llm_output(json.dumps(VALID, ensure_ascii=False))
-    assert out is not None and out.misconception_code == "M04" and out.confidence == 0.85
+    assert out is not None and out.new_categories[0].code == "C1"
+    assert out.diagnoses[0].category_code == "C1" and out.diagnoses[0].confidence == 0.7
 
 
 def test_parse_fenced_json_with_surrounding_text():
@@ -31,17 +33,26 @@ def test_parse_rejects_invalid_json():
 
 
 def test_parse_rejects_schema_violations():
-    assert parse_llm_output(json.dumps({**VALID, "confidence": 1.7})) is None
-    assert parse_llm_output(json.dumps({**VALID, "misconception_code": "M99"})) is None
+    assert parse_llm_output(batch_payload([diag(confidence=1.7)])) is None
     # The LLM cannot produce confirmed_pattern from a single question
-    assert parse_llm_output(json.dumps({**VALID, "status": "confirmed_pattern"})) is None
-    assert parse_llm_output(json.dumps({**VALID, "evidence": ""})) is None
+    assert parse_llm_output(batch_payload([diag(status="confirmed_pattern")])) is None
+    assert parse_llm_output(batch_payload([diag(evidence="")])) is None
+    assert parse_llm_output(json.dumps({"new_categories": [], "diagnoses": []})) is None
+    assert parse_llm_output(batch_payload(new_categories=[category(steps=[])])) is None
+
+
+def test_parse_is_lenient_on_harmless_variations():
+    out = parse_llm_output(batch_payload([diag(category_code="", status="unknown")],
+                                         new_categories=[category(materials=None, steps="Only one step")]))
+    assert out is not None
+    assert out.diagnoses[0].category_code is None
+    assert out.new_categories[0].steps == ["Only one step"] and out.new_categories[0].materials == []
 
 
 def test_null_provider_makes_no_calls():
     svc = AIService(NullProvider())
     assert not svc.enabled
-    assert svc.analyze(AIRequest("A01", "Q1", "q", "3/5", "4/9", "r", "obj")) is None
+    assert svc.analyze(req()) is None
     assert svc.stats.calls == 0
 
 
@@ -54,10 +65,15 @@ class Boom(LLMProvider):
 
 def test_provider_exception_is_contained():
     svc = AIService(Boom())
-    assert svc.analyze(AIRequest("A01", "Q1", "q", "3/5", "4/9", "r", "obj")) is None
+    assert svc.analyze(req()) is None
     assert svc.stats.failures == 1
 
 
-def test_prompt_is_anonymized():
-    prompt = build_user_prompt(AIRequest("A07", "Q1", "question", "3/5", "4/9", "reasoning", "objective"))
-    assert "A07" in prompt and "student_code" not in prompt
+def test_prompt_is_anonymized_and_carries_categories():
+    prompt = json.loads(build_user_prompt(req(
+        existing_categories=[{"code": "C1", "name": "Adds denominators", "description": "d"}],
+        next_category_code="C2",
+    )))
+    assert prompt["student_answers"] == [{"student_id": "A01", "answer": "4/10", "reasoning": "I added them."}]
+    assert prompt["existing_categories"][0]["code"] == "C1" and prompt["next_category_code"] == "C2"
+    assert "student_code" not in json.dumps(prompt)

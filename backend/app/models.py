@@ -61,6 +61,9 @@ class Assessment(Base):
     questions: Mapped[list["Question"]] = relationship(
         back_populates="assessment", cascade="all, delete-orphan", order_by="Question.order"
     )
+    categories: Mapped[list["ErrorCategory"]] = relationship(
+        back_populates="assessment", cascade="all, delete-orphan", order_by="ErrorCategory.id"
+    )
 
 
 class Question(Base):
@@ -69,12 +72,11 @@ class Question(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     assessment_id: Mapped[int] = mapped_column(ForeignKey("assessments.id"))
     order: Mapped[int] = mapped_column(Integer, default=0)
-    # Definition key in the question bank: the rule engine uses it to know which patterns to apply.
-    bank_key: Mapped[str] = mapped_column(String(50))
+    # Template key if the question came from the ready-made question bank; empty for teacher-written questions.
+    bank_key: Mapped[str] = mapped_column(String(50), default="")
     question_text: Mapped[str] = mapped_column(Text)
-    correct_answer: Mapped[str] = mapped_column(String(50))
-    concept: Mapped[str] = mapped_column(String(200))
-    target_misconception_codes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    correct_answer: Mapped[str] = mapped_column(String(200))
+    concept: Mapped[str] = mapped_column(String(200), default="")
 
     assessment: Mapped[Assessment] = relationship(back_populates="questions")
     answers: Mapped[list["StudentAnswer"]] = relationship(
@@ -113,9 +115,27 @@ class Diagnosis(Base):
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(30))
     recommendation: Mapped[str] = mapped_column(Text, default="")
-    # "rule" = rule-based engine, "llm" = produced/enriched by the LLM layer
-    source: Mapped[str] = mapped_column(String(10), default="rule")
+    # "llm" = analyzed by the LLM, "blank" = answer left blank (nothing to analyze),
+    # "failed" = the LLM could not analyze it in this run
+    source: Mapped[str] = mapped_column(String(10), default="llm")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     student: Mapped[Student] = relationship(back_populates="diagnoses")
     question: Mapped[Question] = relationship(back_populates="diagnoses")
+
+
+class ErrorCategory(Base):
+    """An error category created by the LLM while analyzing one assessment (e.g. C1 "Adds denominators")."""
+
+    __tablename__ = "error_categories"
+    __table_args__ = (UniqueConstraint("assessment_id", "code"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("assessments.id"))
+    code: Mapped[str] = mapped_column(String(10))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    # Teaching activity: {title, method, duration_minutes, materials[], steps[], followup_questions[]}
+    activity: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    assessment: Mapped[Assessment] = relationship(back_populates="categories")

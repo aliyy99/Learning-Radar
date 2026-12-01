@@ -117,7 +117,7 @@ export default function AnswerEntryPage() {
     setError(null)
     try {
       const res = await save()
-      setStatus({ tone: 'success', text: `${res.saved} answers saved (${res.correct} correct).` })
+      setStatus({ tone: 'success', text: `${res.saved} answers saved. Correctness is decided by the AI analysis.` })
     } catch (err) {
       setError(err)
     } finally {
@@ -130,7 +130,7 @@ export default function AnswerEntryPage() {
     setError(null)
     try {
       await save()
-      setStatus({ tone: 'info', text: 'Diagnosis engine running… (if the AI layer is enabled, calls are spaced out for the free quota; this may take 30-60 s)' })
+      setStatus({ tone: 'info', text: 'AI is analyzing every answer… (calls are spaced out for the free quota; this may take a few minutes)' })
       const runInfo = await api.runDiagnosis(assessmentId)
       navigate(`/assessments/${assessmentId}/diagnosis`, { state: { runInfo } })
     } catch (err) {

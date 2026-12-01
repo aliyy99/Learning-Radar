@@ -1,7 +1,12 @@
 """LLM layer: provider-independent interface + structured output validation.
 
+All diagnosis is done by the LLM. For one question at a time the model receives the question, its correct
+answer and a batch of anonymous student answers; it decides whether each answer is correct, assigns a status
+and classifies the error into a category. Categories are created by the model itself on the fly and passed
+on to the next questions so that they can be reused (see diagnosis_engine).
+
 Providers:
-- `none`   -> NullProvider (LLM disabled; the diagnosis engine runs rule-based only)
+- `none`   -> NullProvider (LLM disabled; analysis cannot run)
 - `gemini` -> GeminiProvider (Google Gemini API, compatible with the free tier)
 To add a new provider, write a class derived from `LLMProvider` and register it in the
 `_PROVIDERS` dictionary.
@@ -10,13 +15,13 @@ Free tier protection (AIService):
 - At most `LLM_MAX_CALLS_PER_RUN` calls per analysis
 - At least `LLM_MIN_INTERVAL_SECONDS` wait between calls
 - If the quota (HTTP 429) is exceeded: retries once if a short wait time is reported, otherwise
-  stops the LLM for the rest of that analysis (circuit breaker) and the rule results are used
-- Validated LLM output for the same question/answer/reasoning is cached in memory
+  stops the LLM for the rest of that analysis (circuit breaker); the remaining answers are marked as not analyzed
+- Validated LLM output for the same request is cached in memory
 
 Security/privacy:
 - The API key is read only from backend environment variables; it is never written to logs or error messages.
 - No student name/code is sent to the LLM; only an anonymous reference, the question, the answer and the reasoning.
-- LLM output is validated with Pydantic; if invalid, it is ignored and the rule-based result is used.
+- LLM output is validated with Pydantic; if invalid, it is ignored and those answers are marked as not analyzed.
 """
 
 from __future__ import annotations
@@ -35,41 +40,77 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..config import get_settings
-from ..data.misconceptions import MISCONCEPTIONS
 
 logger = logging.getLogger(__name__)
 
-MisconceptionCode = Literal["M01", "M02", "M03", "M04", "M05", "M06"]
 # The LLM cannot produce "confirmed_pattern" by looking at a single question; this status is only
-# assigned by diagnosis_engine when multiple independent pieces of evidence are combined.
+# assigned by diagnosis_engine when the same category is seen in several independent questions.
 LLMStatus = Literal["likely_misconception", "needs_followup", "no_issue_detected", "unknown"]
 
 
-class LLMDiagnosisOutput(BaseModel):
-    """JSON schema expected from the LLM (PRD 4.4)."""
+def _str_list(v):
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v] if v.strip() else []
+    return [str(x).strip() for x in v if str(x).strip()]
+
+
+class LLMCategory(BaseModel):
+    """A new error category the LLM created while reading the answers, with a teaching activity for it."""
+
+    code: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    activity_title: str = Field(min_length=1)
+    method: str = ""
+    duration_minutes: int = Field(default=15, ge=1, le=180)
+    materials: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(min_length=1)
+    followup_questions: list[str] = Field(default_factory=list)
+
+    @field_validator("materials", "steps", "followup_questions", mode="before")
+    @classmethod
+    def _lists(cls, v):
+        return _str_list(v)
+
+
+class LLMAnswerDiagnosis(BaseModel):
+    """The LLM's interpretation of one student's answer."""
 
     student_id: str
-    question_id: str
-    misconception_code: MisconceptionCode | None = None
-    evidence: str = Field(min_length=1, max_length=1000)
-    explanation: str = Field(min_length=1, max_length=1500)
-    confidence: float = Field(ge=0.0, le=1.0)
+    is_correct: bool
     status: LLMStatus
-    recommended_intervention: str = Field(default="", max_length=1500)
+    category_code: str | None = None
+    evidence: str = Field(min_length=1)
+    explanation: str = Field(min_length=1)
+    confidence: float = Field(ge=0.0, le=1.0)
+    recommended_intervention: str = ""
 
-    @field_validator("misconception_code", mode="before")
+    @field_validator("category_code", mode="before")
     @classmethod
     def _empty_code_to_none(cls, v):
-        return None if v in ("", "null", "none", "None") else v
+        if v is None:
+            return None
+        v = str(v).strip()
+        return None if v.lower() in ("", "null", "none") else v
 
 
-def parse_llm_output(raw: str | None) -> LLMDiagnosisOutput | None:
+class LLMQuestionOutput(BaseModel):
+    """JSON expected from the LLM for one question and a batch of answers."""
+
+    question_id: str = ""
+    new_categories: list[LLMCategory] = Field(default_factory=list)
+    diagnoses: list[LLMAnswerDiagnosis] = Field(min_length=1)
+
+
+def parse_llm_output(raw: str | None) -> LLMQuestionOutput | None:
     """Converts raw LLM text into validated output. None if invalid (controlled error handling)."""
     if not raw:
         return None
     text = raw.strip()
     # Strip ```json ... ``` blocks and the surrounding text
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
     if fenced:
         text = fenced.group(1)
     else:
@@ -84,7 +125,7 @@ def parse_llm_output(raw: str | None) -> LLMDiagnosisOutput | None:
         logger.warning("LLM output is not valid JSON: %s", exc)
         return None
     try:
-        return LLMDiagnosisOutput.model_validate(data)
+        return LLMQuestionOutput.model_validate(data)
     except ValidationError as exc:
         logger.warning("LLM output does not match the schema: %s", exc.errors()[:3])
         return None
@@ -152,23 +193,56 @@ def check_model_allowed(model: str) -> str:
     return name
 
 
-# Gemini's schema-constrained JSON output (responseJsonSchema) — same contract as LLMDiagnosisOutput.
+# Gemini's schema-constrained JSON output (responseJsonSchema) — same contract as LLMQuestionOutput.
+_STR = {"type": "string"}
+_STR_LIST = {"type": "array", "items": _STR}
 GEMINI_RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
-        "student_id": {"type": "string"},
-        "question_id": {"type": "string"},
-        "misconception_code": {"type": ["string", "null"], "enum": ["M01", "M02", "M03", "M04", "M05", "M06", None]},
-        "evidence": {"type": "string"},
-        "explanation": {"type": "string"},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-        "status": {"type": "string", "enum": ["likely_misconception", "needs_followup", "no_issue_detected", "unknown"]},
-        "recommended_intervention": {"type": "string"},
+        "question_id": _STR,
+        "new_categories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "code": _STR,
+                    "name": _STR,
+                    "description": _STR,
+                    "activity_title": _STR,
+                    "method": _STR,
+                    "duration_minutes": {"type": "integer", "minimum": 1, "maximum": 180},
+                    "materials": _STR_LIST,
+                    "steps": _STR_LIST,
+                    "followup_questions": _STR_LIST,
+                },
+                "required": [
+                    "code", "name", "description", "activity_title", "method",
+                    "duration_minutes", "materials", "steps", "followup_questions",
+                ],
+            },
+        },
+        "diagnoses": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "student_id": _STR,
+                    "is_correct": {"type": "boolean"},
+                    "status": {"type": "string", "enum": ["likely_misconception", "needs_followup", "no_issue_detected", "unknown"]},
+                    "category_code": {"type": ["string", "null"]},
+                    "evidence": _STR,
+                    "explanation": _STR,
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "recommended_intervention": _STR,
+                },
+                "required": [
+                    "student_id", "is_correct", "status", "category_code", "evidence",
+                    "explanation", "confidence", "recommended_intervention",
+                ],
+            },
+        },
     },
-    "required": [
-        "student_id", "question_id", "misconception_code", "evidence",
-        "explanation", "confidence", "status", "recommended_intervention",
-    ],
+    "required": ["question_id", "new_categories", "diagnoses"],
 }
 _SCHEMA_ERROR_HINTS = ("schema", "responsejsonschema", "unknown name", "invalid json payload")
 
@@ -399,55 +473,92 @@ def reset_provider() -> None:
 # ---------------------------------------------------------------------------
 # Prompt and service for diagnosis
 # ---------------------------------------------------------------------------
-SYSTEM_PROMPT = """You are a learning analytics assistant supporting teachers in grade 7 mathematics (fractions).
-Your task: interpret, based on evidence, the POSSIBLE thinking error behind a single student answer.
+SYSTEM_PROMPT = """You are a learning analytics assistant that helps teachers understand the thinking errors behind student answers.
+You receive ONE question from an assessment, its correct answer and the answers (with optional written reasoning) of several students.
+The students are identified only by anonymous references such as "A07".
+
+For EVERY student answer:
+1. Decide whether the final answer is correct (is_correct). Accept equivalent forms of the correct answer
+   (e.g. an unsimplified fraction, a different wording of the same idea, a different but valid notation).
+2. Choose a status:
+   - "no_issue_detected": the answer is correct and nothing in the reasoning suggests flawed thinking. category_code = null.
+   - "likely_misconception": the answer and/or the reasoning give clear, concrete evidence of a specific thinking error.
+   - "needs_followup": there is some evidence but not enough to be sure. Use it for a wrong answer without reasoning
+     (a single wrong answer is rarely conclusive), for a correct answer reached with a flawed strategy, or for a guess.
+   - "unknown": the cause of the error cannot be interpreted from the data. category_code = null.
+3. For "likely_misconception" and "needs_followup", classify the error into an error category (category_code).
+4. Tie every diagnosis to concrete evidence in the student's answer/reasoning (evidence), and explain the possible
+   thinking behind it (explanation). confidence (0..1) is your own estimate of how well the evidence supports it.
+5. recommended_intervention: a concrete next step for this student (a follow-up question to ask or a short activity).
+
+Error categories:
+- existing_categories lists the categories already created for this assessment (possibly from other questions).
+  REUSE an existing category whenever the error fits it — recurring categories across questions are how recurring
+  patterns are detected.
+- Create a new category (in new_categories) only when no existing category fits. Number new codes starting at
+  next_category_code and counting up (e.g. C4, C5, ...).
+- A category names a TYPE of thinking error (a misconception, or a process error such as an arithmetic slip),
+  general enough to recur in other questions on this topic. Do not create a category that just restates one answer.
+- For each new category write a short teaching activity the teacher can run with the students who have this error:
+  activity_title, method, duration_minutes, materials, steps (3-5) and followup_questions (2-3) to check understanding.
 
 Rules:
-1. Rely only on the provided question, correct answer, student answer, reasoning and learning objective.
-2. NEVER comment on the student's personality, intelligence or long-term achievement.
-3. If the evidence is insufficient, do not produce a definitive diagnosis: use "needs_followup" or "unknown" as the status.
-4. Explain the possible cause of the wrong answer; tie every diagnosis to concrete evidence in the student's answer/reasoning.
-5. Write a concrete teaching recommendation the teacher can apply.
-6. Do not grade. Do not use the "confirmed_pattern" status.
-7. Write all text fields in English. Do not use the student_id reference in text fields; say "the student".
-8. Your output must be ONLY a single JSON object matching the schema below; write no other text.
-
-Error codes:
-{codes}
-
-JSON schema:
-{{"student_id": str, "question_id": str, "misconception_code": "M01".."M06" | null,
-  "evidence": str, "explanation": str, "confidence": 0..1,
-  "status": "likely_misconception" | "needs_followup" | "no_issue_detected" | "unknown",
-  "recommended_intervention": str}}
+- Rely only on the given question, correct answer, student answers, reasoning, topic and learning objective.
+- NEVER comment on a student's personality, intelligence or long-term ability. Do not grade.
+- Return exactly one diagnosis for every student_id in the input.
+- Write all text fields in English. In text fields say "the student"; never write the student_id reference.
+- Do not use the "confirmed_pattern" status.
+- Your output must be ONLY a single JSON object matching this schema; write no other text:
+{"question_id": str,
+ "new_categories": [{"code": str, "name": str, "description": str, "activity_title": str, "method": str,
+                     "duration_minutes": int, "materials": [str], "steps": [str], "followup_questions": [str]}],
+ "diagnoses": [{"student_id": str, "is_correct": bool,
+                "status": "likely_misconception" | "needs_followup" | "no_issue_detected" | "unknown",
+                "category_code": str | null, "evidence": str, "explanation": str, "confidence": 0..1,
+                "recommended_intervention": str}]}
 """
 
 
 @dataclass
+class AnswerItem:
+    student_id: str  # anonymous reference, e.g. "A07" — NOT the real name or student code
+    answer: str
+    reasoning: str = ""
+
+
+@dataclass
 class AIRequest:
-    anon_student_ref: str  # e.g. "A07" — NOT the real name or student code
+    """One question and a batch of student answers to it."""
+
     question_id: str
     question_text: str
     correct_answer: str
-    student_answer: str
-    reasoning: str
-    learning_objective: str
-    target_codes: list[str] = field(default_factory=list)
-    rule_hypothesis: str = ""
+    answers: list[AnswerItem]
+    concept: str = ""
+    subject: str = ""
+    topic: str = ""
+    grade: int | None = None
+    learning_objective: str = ""
+    existing_categories: list[dict] = field(default_factory=list)  # [{code, name, description}]
+    next_category_code: str = "C1"
 
 
 def build_user_prompt(req: AIRequest) -> str:
     return json.dumps(
         {
-            "student_id": req.anon_student_ref,
-            "question_id": req.question_id,
+            "subject": req.subject,
+            "topic": req.topic,
+            "grade": req.grade,
             "learning_objective": req.learning_objective,
+            "question_id": req.question_id,
             "question": req.question_text,
+            "concept": req.concept,
             "correct_answer": req.correct_answer,
-            "student_answer": req.student_answer,
-            "student_reasoning": req.reasoning,
-            "target_error_codes": req.target_codes,
-            "rule_engine_hypothesis": req.rule_hypothesis,
+            "existing_categories": req.existing_categories,
+            "next_category_code": req.next_category_code,
+            "student_answers": [
+                {"student_id": a.student_id, "answer": a.answer, "reasoning": a.reasoning} for a in req.answers
+            ],
         },
         ensure_ascii=False,
     )
@@ -467,9 +578,8 @@ class AIStats:
 
 
 # In-process cache for validated LLM outputs (preserves the free quota on repeated analyses).
-# The key is based on the question/answer/reasoning content rather than the student reference.
-_CACHE: dict[str, tuple[LLMDiagnosisOutput, str | None]] = {}
-_CACHE_MAX = 500
+_CACHE: dict[str, tuple[LLMQuestionOutput, str | None]] = {}
+_CACHE_MAX = 200
 _CACHE_LOCK = threading.Lock()  # analyses may run concurrently in FastAPI worker threads
 _ANON_REF_RE = re.compile(r"\bA\d{2,}\b")
 
@@ -479,11 +589,17 @@ def clear_cache() -> None:
         _CACHE.clear()
 
 
-def _strip_refs(out: LLMDiagnosisOutput) -> LLMDiagnosisOutput:
-    """Removes anonymous student references (A01…) from free text, so cached text does not carry
-    the wrong reference when it is reused for another student."""
-    fields = ("evidence", "explanation", "recommended_intervention")
-    return out.model_copy(update={f: _ANON_REF_RE.sub("the student", getattr(out, f)) for f in fields})
+def _strip_refs(out: LLMQuestionOutput) -> LLMQuestionOutput:
+    """Removes anonymous student references (A01…) from free text so they never show up in the UI."""
+
+    def clean(s: str) -> str:
+        return _ANON_REF_RE.sub("the student", s)
+
+    diags = [
+        d.model_copy(update={f: clean(getattr(d, f)) for f in ("evidence", "explanation", "recommended_intervention")})
+        for d in out.diagnoses
+    ]
+    return out.model_copy(update={"diagnoses": diags})
 
 
 class AIService:
@@ -515,13 +631,9 @@ class AIService:
     def enabled(self) -> bool:
         return self.provider.enabled
 
-    def _cache_key(self, system: str, req: AIRequest) -> str:
+    def _cache_key(self, system: str, user: str) -> str:
         model = getattr(self.provider, "model", "")
-        content = json.dumps(
-            [req.question_id, req.question_text, req.student_answer, req.reasoning, req.rule_hypothesis],
-            ensure_ascii=False,
-        )
-        return hashlib.sha256(f"{self.provider.name}|{model}|{system}|{content}".encode()).hexdigest()
+        return hashlib.sha256(f"{self.provider.name}|{model}|{system}|{user}".encode()).hexdigest()
 
     def _throttle(self) -> None:
         if self._last_call is not None and self.min_interval > 0:
@@ -535,29 +647,33 @@ class AIService:
         self.stats.notes.append(note)
         logger.warning(note)
 
-    def analyze(self, req: AIRequest) -> LLMDiagnosisOutput | None:
-        """Asks the LLM for an interpretation. Any error returns None; the caller uses the rule result."""
+    def analyze(self, req: AIRequest) -> LLMQuestionOutput | None:
+        """Asks the LLM to diagnose a batch of answers to one question. Any error returns None."""
         if not self.enabled:
             return None
-        codes = "\n".join(f"- {c}: {m['name']} — {m['description']}" for c, m in MISCONCEPTIONS.items())
-        system = SYSTEM_PROMPT.format(codes=codes)
-        key = self._cache_key(system, req)
+        system = SYSTEM_PROMPT
+        user = build_user_prompt(req)
+        key = self._cache_key(system, user)
         with _CACHE_LOCK:
             cached = _CACHE.get(key)
         if cached is not None:
             self.stats.cache_hits += 1
             out, self.last_model = cached
-            # Return the cached output with this request's anonymous reference
-            return out.model_copy(update={"student_id": req.anon_student_ref})
+            return out
         if not self._halted and self.budget_seconds > 0 and time.monotonic() - self._started > self.budget_seconds:
-            self._halt(f"The AI time allotted for the analysis ({self.budget_seconds:.0f} s) ran out; the remaining answers were analyzed rule-based.")
+            self._halt(
+                f"The AI time allotted for the analysis ({self.budget_seconds:.0f} s) ran out; "
+                "the remaining answers could not be analyzed. Run the analysis again to complete them."
+            )
         if self._halted or self.stats.calls >= self.max_calls:
             if not self._halted:
-                self._halt(f"The per-analysis LLM call limit ({self.max_calls}) was reached; the remaining answers were analyzed rule-based.")
+                self._halt(
+                    f"The per-analysis LLM call limit ({self.max_calls}) was reached; the remaining answers could not "
+                    "be analyzed. Increase LLM_MAX_CALLS_PER_RUN or LLM_BATCH_SIZE."
+                )
             self.stats.skipped += 1
             return None
 
-        user = build_user_prompt(req)
         deadline = self._started + self.budget_seconds if self.budget_seconds > 0 else None
         raw = None
         for attempt in (1, 2):
@@ -574,7 +690,7 @@ class AIService:
                     self._sleep(exc.retry_after + 0.5)
                     continue
                 self.stats.failures += 1
-                self._halt("LLM quota/rate limit exceeded; the rest of this analysis was done rule-based.")
+                self._halt("LLM quota/rate limit exceeded; the remaining answers in this analysis could not be analyzed.")
                 return None
             except LLMUnavailable as exc:
                 self.stats.failures += 1
@@ -583,14 +699,14 @@ class AIService:
                 if self._consecutive_unavailable >= 2:
                     self._halt(
                         f"Gemini models are currently busy or not responding ({exc}); "
-                        "the rest of this analysis was done rule-based. You can run it again a bit later."
+                        "the remaining answers could not be analyzed. You can run it again a bit later."
                     )
                 return None
             except Exception as exc:
                 self.stats.failures += 1
                 logger.warning("LLM call failed (%s): %s", self.provider.name, exc)
                 if self.stats.failures >= 3 and self.stats.successes == 0:
-                    self._halt(f"The LLM failed repeatedly ({exc}); switched to rule-based analysis.")
+                    self._halt(f"The LLM failed repeatedly ({exc}); the analysis was stopped.")
                 return None
 
         self._consecutive_unavailable = 0
@@ -621,3 +737,11 @@ def ai_status() -> dict:
         "fallback_models": getattr(p, "models", [None])[1:] if hasattr(p, "models") else [],
         "issue": _last_provider_issue,
     }
+
+
+def provider_issue() -> str | None:
+    """Why the LLM is disabled (for user-facing error messages); None if it is enabled."""
+    status = ai_status()
+    if status["enabled"]:
+        return None
+    return status["issue"] or "LLM_PROVIDER is set to 'none'"

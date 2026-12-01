@@ -26,7 +26,7 @@ function LatestAnalysis({ assessment }) {
   if (loading) return <Spinner />
   if (error) return <ErrorBox error={error} />
   const s = data.summary
-  const top = [...data.distribution].filter((d) => d.code !== 'M06' && d.total > 0).sort((a, b) => b.total - a.total).slice(0, 3)
+  const top = [...data.distribution].filter((d) => d.total > 0).sort((a, b) => b.total - a.total).slice(0, 3)
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -34,7 +34,7 @@ function LatestAnalysis({ assessment }) {
           <span className="font-medium text-slate-900">{assessment.class_name}</span> · {assessment.title} ·{' '}
           {formatDate(s.analyzed_at)}
         </p>
-        <AnalysisModeBadge mode={s.analysis_mode} />
+        <AnalysisModeBadge />
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatTile label="Students analyzed" value={s.analyzed_students} />
@@ -160,13 +160,13 @@ export default function DashboardPage() {
         {llm && llm.enabled && (
           <p className="text-xs text-slate-500">
             ✦ AI layer enabled: {llm.model}
-            {llm.fallback_models?.length > 0 && ` (fallback when busy: ${llm.fallback_models.join(', ')})`}. Answers with reasoning where the
-            rule engine is uncertain are interpreted by AI.
+            {llm.fallback_models?.length > 0 && ` (fallback when busy: ${llm.fallback_models.join(', ')})`}. Every answer is analyzed by AI,
+            which also creates the error categories from your students' answers.
           </p>
         )}
         {llm && !llm.enabled && (
-          <p className="text-xs text-slate-500">
-            ⚙ The AI (LLM) layer is currently disabled — analyses are done by the rule-based diagnosis engine.
+          <p className="text-xs text-amber-700">
+            ⚠ The AI (LLM) is not configured, so analyses cannot run. Set LLM_PROVIDER=gemini and LLM_API_KEY in backend/.env.
             {llm.issue && <span className="text-amber-700"> ({llm.issue})</span>}
           </p>
         )}

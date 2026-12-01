@@ -3,15 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..data.demo_answers import DEMO_STUDENTS
-from ..data.question_bank import (
-    GRADE,
-    LEARNING_OBJECTIVES,
-    QUESTION_BANK,
-    QUESTION_BANK_BY_KEY,
-    SUBJECT,
-    TOPIC,
-    public_question,
-)
+from ..data.question_bank import GRADE, LEARNING_OBJECTIVES, QUESTION_BANK, QUESTION_BANK_BY_KEY, SUBJECT, TOPIC
 from ..database import get_db
 from ..models import Assessment, Diagnosis, Question, SchoolClass, StudentAnswer
 from ..schemas import AnswerOut, AssessmentCreate, AssessmentOut, QuestionOut
@@ -19,11 +11,16 @@ from ..schemas import AnswerOut, AssessmentCreate, AssessmentOut, QuestionOut
 router = APIRouter(prefix="/api", tags=["assessments"])
 
 
-def create_assessment_from_bank(db: Session, payload: AssessmentCreate) -> Assessment:
+def create_assessment(db: Session, payload: AssessmentCreate) -> Assessment:
+    """Creates an assessment from bank questions and/or teacher-written questions."""
     school_class = db.get(SchoolClass, payload.class_id)
     if school_class is None:
         raise HTTPException(404, "Class not found")
-    keys = payload.question_keys or [q["bank_key"] for q in QUESTION_BANK]
+    keys = payload.question_keys
+    if keys is None:
+        keys = [] if payload.custom_questions else [q["bank_key"] for q in QUESTION_BANK]
+    if not keys and not payload.custom_questions:
+        raise HTTPException(400, "Add at least one question")
     unknown = [k for k in keys if k not in QUESTION_BANK_BY_KEY]
     if unknown:
         raise HTTPException(400, f"Question keys not in the question bank: {', '.join(unknown)}")
@@ -36,16 +33,25 @@ def create_assessment_from_bank(db: Session, payload: AssessmentCreate) -> Asses
         topic=payload.topic,
         learning_objective=payload.learning_objective,
     )
-    for i, key in enumerate(keys, start=1):
+    for key in keys:
         q = QUESTION_BANK_BY_KEY[key]
         a.questions.append(
             Question(
-                order=i,
+                order=len(a.questions) + 1,
                 bank_key=key,
                 question_text=q["question_text"],
                 correct_answer=q["correct_answer"],
                 concept=q["concept"],
-                target_misconception_codes=list(q["target_misconception_codes"]),
+            )
+        )
+    for cq in payload.custom_questions:
+        a.questions.append(
+            Question(
+                order=len(a.questions) + 1,
+                bank_key="",
+                question_text=cq.question_text.strip(),
+                correct_answer=cq.correct_answer.strip(),
+                concept=cq.concept.strip(),
             )
         )
     db.add(a)
@@ -66,7 +72,7 @@ def assessment_out(db: Session, a: Assessment) -> AssessmentOut:
     answer_count = db.scalar(select(func.count(StudentAnswer.id)).where(StudentAnswer.question_id.in_(q_ids))) or 0
     diag_count = db.scalar(select(func.count(Diagnosis.id)).where(Diagnosis.question_id.in_(q_ids))) or 0
     questions = [
-        QuestionOut.model_validate(q).model_copy(update={"label": QUESTION_BANK_BY_KEY.get(q.bank_key, {}).get("label", f"Q{q.order}")})
+        QuestionOut.model_validate(q).model_copy(update={"label": f"Q{q.order}"})
         for q in a.questions
     ]
     return AssessmentOut(
@@ -91,7 +97,7 @@ def question_bank():
         "topic": TOPIC,
         "grade": GRADE,
         "learning_objectives": LEARNING_OBJECTIVES,
-        "questions": [public_question(q) for q in QUESTION_BANK],
+        "questions": QUESTION_BANK,
     }
 
 
@@ -104,8 +110,8 @@ def list_assessments(class_id: int | None = None, db: Session = Depends(get_db))
 
 
 @router.post("/assessments", response_model=AssessmentOut, status_code=201)
-def create_assessment(payload: AssessmentCreate, db: Session = Depends(get_db)):
-    return assessment_out(db, create_assessment_from_bank(db, payload))
+def post_assessment(payload: AssessmentCreate, db: Session = Depends(get_db)):
+    return assessment_out(db, create_assessment(db, payload))
 
 
 @router.get("/assessments/{assessment_id}", response_model=AssessmentOut)
@@ -128,7 +134,7 @@ def demo_answers(assessment_id: int, db: Session = Depends(get_db)):
     """
     a = get_assessment_or_404(db, assessment_id)
     by_code = {s.student_code: s for s in a.school_class.students}
-    q_by_key = {q.bank_key: q for q in a.questions}
+    q_by_key = {q.bank_key: q for q in a.questions if q.bank_key}
     out = []
     for demo in DEMO_STUDENTS:
         s = by_code.get(demo["student_code"])

@@ -14,11 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .data.demo_answers import DEMO_STUDENTS
-from .data.question_bank import LEARNING_OBJECTIVES, QUESTION_BANK_BY_KEY
+from .data.question_bank import LEARNING_OBJECTIVES
 from .database import Base, SessionLocal, engine, init_db
 from .models import SchoolClass, Student, StudentAnswer
 from .schemas import AssessmentCreate
-from .services.rule_engine import is_answer_correct
 
 DEMO_CLASS_NAME = "7/A"
 
@@ -39,9 +38,9 @@ def seed_base(db: Session) -> SchoolClass:
 
 
 def seed_assessment_with_answers(db: Session, c: SchoolClass) -> int:
-    from .routes.assessments import create_assessment_from_bank
+    from .routes.assessments import create_assessment
 
-    a = create_assessment_from_bank(
+    a = create_assessment(
         db, AssessmentCreate(class_id=c.id, learning_objective=LEARNING_OBJECTIVES[0])
     )
     by_code = {s.student_code: s for s in c.students}
@@ -56,7 +55,7 @@ def seed_assessment_with_answers(db: Session, c: SchoolClass) -> int:
                     question_id=q.id,
                     answer=answer,
                     reasoning=reasoning or None,
-                    is_correct=is_answer_correct(QUESTION_BANK_BY_KEY[key], answer),
+                    is_correct=False,  # decided by the AI when the analysis runs
                 )
             )
     db.commit()

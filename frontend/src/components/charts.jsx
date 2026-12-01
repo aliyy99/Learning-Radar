@@ -35,19 +35,18 @@ function ViewToggle({ table, setTable }) {
 }
 
 /** Misconception distribution: number of students, horizontal bars stacked by evidence strength. */
-export function MisconceptionChart({ distribution }) {
+export function MisconceptionChart({ distribution, unclear = 0 }) {
   const [table, setTable] = useState(false)
-  const data = distribution
-    .filter((d) => d.code !== 'M06')
-    .map((d) => ({ ...d, label: `${d.code} · ${d.name}` }))
-  const unknown = distribution.find((d) => d.code === 'M06')
+  const data = distribution.filter((d) => d.total > 0).map((d) => ({ ...d, label: `${d.code} · ${d.name}` }))
 
   return (
     <div>
       <div className="mb-2 flex justify-end">
         <ViewToggle table={table} setTable={setTable} />
       </div>
-      {table ? (
+      {data.length === 0 ? (
+        <p className="py-6 text-center text-sm text-slate-500">No error category was found in this assessment.</p>
+      ) : table ? (
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-slate-500">
             <tr>
@@ -122,9 +121,9 @@ export function MisconceptionChart({ distribution }) {
           </BarChart>
         </ResponsiveContainer>
       )}
-      {unknown?.total > 0 && (
+      {unclear > 0 && (
         <p className="mt-2 text-xs text-slate-500">
-          M06 · {unknown.name}: for {unknown.total} student(s), the cause of at least one answer could not be determined (follow-up recommended).
+          For {unclear} student(s), the cause of at least one answer could not be determined (follow-up recommended).
         </p>
       )}
     </div>
@@ -140,7 +139,9 @@ export function QuestionMapChart({ stats }) {
       <div className="mb-2 flex justify-end">
         <ViewToggle table={table} setTable={setTable} />
       </div>
-      {table ? (
+      {data.length === 0 ? (
+        <p className="py-6 text-center text-sm text-slate-500">No error category was found in this assessment.</p>
+      ) : table ? (
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-slate-500">
             <tr>
