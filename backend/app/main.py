@@ -18,7 +18,7 @@ logger = logging.getLogger("learning_radar")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()  # starts with an empty database; demo data only via `python -m app.seed`
+    init_db()
     yield
 
 
@@ -47,4 +47,6 @@ for r in (
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "llm": ai_status()}
+    # Only whether AI is available — the configured model names are not exposed.
+    status = ai_status()
+    return {"status": "ok", "llm": {k: status[k] for k in ("provider", "enabled", "issue")}}

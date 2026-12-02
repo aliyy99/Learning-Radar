@@ -210,8 +210,8 @@ export default function DiagnosisDashboardPage() {
         {runInfo && (
           <div className="text-xs text-slate-500">
             <p>
-              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses · AI (
-              {Object.keys(runInfo.llm_models_used ?? {}).join(', ') || runInfo.llm_provider}) analyzed {runInfo.llm_used_for} answers and created{' '}
+              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses · AI analyzed {runInfo.llm_used_for}{' '}
+              answers and created{' '}
               {runInfo.categories_created} error categor{runInfo.categories_created === 1 ? 'y' : 'ies'} · {runInfo.llm_calls} calls,{' '}
               {runInfo.llm_failures} failed, {runInfo.llm_cache_hits} from cache
             </p>

@@ -56,7 +56,7 @@ export default function ClassPage() {
           <ErrorBox error={students.error} onRetry={students.reload} />
           {students.data && (
             <>
-              <Notice>Student names in the demo class are fictional (synthetic data). Anonymous student codes are recommended for real use.</Notice>
+              <Notice>Using anonymous student codes instead of full names is recommended.</Notice>
               <div className="mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
                 {students.data.map((s) => (
                   <div key={s.id} className="flex justify-between border-b border-slate-100 py-2 text-sm">

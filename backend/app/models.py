@@ -72,8 +72,6 @@ class Question(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     assessment_id: Mapped[int] = mapped_column(ForeignKey("assessments.id"))
     order: Mapped[int] = mapped_column(Integer, default=0)
-    # Template key if the question came from the ready-made question bank; empty for teacher-written questions.
-    bank_key: Mapped[str] = mapped_column(String(50), default="")
     question_text: Mapped[str] = mapped_column(Text)
     correct_answer: Mapped[str] = mapped_column(String(200))
     concept: Mapped[str] = mapped_column(String(200), default="")

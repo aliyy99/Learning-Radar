@@ -18,9 +18,9 @@ class Settings(BaseSettings):
     # LLM settings — the key is kept only on the backend.
     llm_provider: str = "none"
     llm_api_key: str = ""
-    llm_model: str = "gemini-4-hydrogen"
+    llm_model: str = ""
     # Fallbacks tried in order while the primary model is busy/unreachable (comma-separated; empty = no fallback)
-    llm_fallback_models: str = "gemini-3.8-flash,gemini-3.7-flash"
+    llm_fallback_models: str = ""
     # One call analyzes a whole batch of answers, so it can take longer than a single-answer call
     llm_timeout_seconds: float = 120.0
     # How many students' answers to one question are sent to the LLM in a single call

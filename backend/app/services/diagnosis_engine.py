@@ -290,7 +290,7 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
     if not ai.enabled:
         raise AIUnavailableError(
             f"AI analysis is not available ({provider_issue() or 'LLM disabled'}). "
-            "Set LLM_PROVIDER=gemini and LLM_API_KEY in backend/.env and restart the backend."
+            "Set LLM_PROVIDER=cloud, LLM_API_KEY and LLM_MODEL in backend/.env and restart the backend."
         )
     questions = list(assessment.questions)
     q_by_id = {q.id: q for q in questions}
@@ -383,6 +383,5 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
         "llm_skipped": ai.stats.skipped,
         "llm_used_for": analyzed,
         "llm_unavailable": ai.stats.unavailable,
-        "llm_models_used": ai.stats.models_used,
         "llm_notes": ai.stats.notes,
     }

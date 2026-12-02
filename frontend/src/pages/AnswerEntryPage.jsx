@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
 import { Button, CameraIcon, Card, ErrorBox, Notice, PageHeader, PhotoButton, Spinner } from '../components/ui'
@@ -32,7 +32,6 @@ function parsePasted(text, students, questions) {
 
 export default function AnswerEntryPage() {
   const { assessmentId } = useParams()
-  const [params] = useSearchParams()
   const navigate = useNavigate()
   const assessment = useApi(() => api.getAssessment(assessmentId), [assessmentId])
   const classId = assessment.data?.class_id
@@ -78,20 +77,6 @@ export default function AnswerEntryPage() {
   function update(sid, qid, field, value) {
     setCells((c) => ({ ...c, [key(sid, qid)]: { ...(c[key(sid, qid)] ?? { answer: '', reasoning: '' }), [field]: value } }))
     setDirty(true)
-  }
-
-  async function loadDemo() {
-    setError(null)
-    try {
-      const demo = await api.getDemoAnswers(assessmentId)
-      const c = {}
-      demo.answers.forEach((a) => (c[key(a.student_id, a.question_id)] = { answer: a.answer, reasoning: a.reasoning ?? '' }))
-      setCells(c)
-      setDirty(true)
-      setStatus({ tone: 'info', text: `${demo.answers.length} synthetic demo answers loaded. Review them and click “Save” to store them.` })
-    } catch (err) {
-      setError(err)
-    }
   }
 
   function applyPhotoAnswers(res, studentId) {
@@ -198,9 +183,6 @@ export default function AnswerEntryPage() {
         subtitle="For each student, enter the answer and any working steps/reasoning. Reasoning is used to distinguish different causes behind the same wrong answer."
         actions={
           <>
-            <Button variant="secondary" onClick={loadDemo} disabled={busy}>
-              Load demo answers
-            </Button>
             <Button variant={photoOpen ? 'primary' : 'secondary'} onClick={() => setPhotoOpen((o) => !o)} disabled={busy}>
               <CameraIcon />
               Read from photo
@@ -219,11 +201,6 @@ export default function AnswerEntryPage() {
       />
 
       <div className="mb-4 space-y-3">
-        {params.get('demo') && filled === 0 && (
-          <Notice>
-            Demo scenario: load the answers of 30 synthetic students in class 7/A with <b>“Load demo answers”</b>. This data is fictional.
-          </Notice>
-        )}
         {status && <Notice tone={status.tone}>{status.text}</Notice>}
         <ErrorBox error={error} />
         {photoOpen && (

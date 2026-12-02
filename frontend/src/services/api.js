@@ -38,12 +38,10 @@ export const api = {
   createClass: (payload) => request('/classes', { method: 'POST', body: payload }),
   listStudents: (classId) => request(`/classes/${classId}/students`),
   createStudent: (payload) => request('/students', { method: 'POST', body: payload }),
-  questionBank: () => request('/question-bank'),
   listAssessments: (classId) => request('/assessments', { params: { class_id: classId } }),
   createAssessment: (payload) => request('/assessments', { method: 'POST', body: payload }),
   getAssessment: (id) => request(`/assessments/${id}`),
   getAnswers: (id) => request(`/assessments/${id}/answers`),
-  getDemoAnswers: (id) => request(`/assessments/${id}/demo-answers`),
   saveAnswers: (assessmentId, answers) =>
     request('/answers/bulk', { method: 'POST', body: { assessment_id: assessmentId, answers } }),
   // Photo import (AI reads the photo; nothing is saved until the teacher confirms)

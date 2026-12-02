@@ -138,8 +138,7 @@ export default function AssessmentCreatePage() {
         subject: subject.trim(),
         topic: topic.trim(),
         learning_objective: objective.trim(),
-        question_keys: [],
-        custom_questions: custom.map(({ question_text, correct_answer, concept }) => ({
+        questions: custom.map(({ question_text, correct_answer, concept }) => ({
           question_text: question_text.trim(),
           correct_answer: correct_answer.trim(),
           concept: concept.trim(),

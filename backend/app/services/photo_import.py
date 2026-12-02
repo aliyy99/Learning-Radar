@@ -37,10 +37,10 @@ logger = logging.getLogger(__name__)
 
 MAX_IMAGES = 6
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
-# Gemini accepts at most ~20 MB of inline data per request
+# The LLM API accepts at most ~20 MB of inline data per request
 MAX_TOTAL_BYTES = 18 * 1024 * 1024
 
-# Field limits of the endpoints the drafts will be sent to (schemas.CustomQuestionIn / AnswerIn)
+# Field limits of the endpoints the drafts will be sent to (schemas.QuestionIn / AnswerIn)
 _QUESTION_TEXT_MAX, _CORRECT_ANSWER_MAX, _CONCEPT_MAX = 2000, 200, 200
 _ANSWER_MAX, _REASONING_MAX = 500, 2000
 

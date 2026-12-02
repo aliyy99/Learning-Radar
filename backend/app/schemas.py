@@ -38,8 +38,8 @@ class StudentOut(ORM):
 
 
 # --- Assessment ---
-class CustomQuestionIn(BaseModel):
-    """A question written by the teacher; the LLM analyzes its answers like any other question."""
+class QuestionIn(BaseModel):
+    """A question of the assessment, typed by the teacher or read from a photo of their worksheet."""
 
     question_text: str = Field(min_length=1, max_length=2000)
     correct_answer: str = Field(min_length=1, max_length=200)
@@ -49,19 +49,15 @@ class CustomQuestionIn(BaseModel):
 class AssessmentCreate(BaseModel):
     class_id: int
     title: str | None = Field(default=None, max_length=200)
-    subject: str = Field(default="Mathematics", min_length=1, max_length=100)
-    topic: str = Field(default="Fractions", min_length=1, max_length=100)
+    subject: str = Field(min_length=1, max_length=100)
+    topic: str = Field(min_length=1, max_length=100)
     learning_objective: str = Field(min_length=1)
-    # Ready-made questions from the bank (used only by the demo scenario; the teacher's form sends none).
-    question_keys: list[str] | None = None
-    # Teacher-written questions (typed or read from a photo), added after any bank questions.
-    custom_questions: list[CustomQuestionIn] = Field(default_factory=list, max_length=50)
+    questions: list[QuestionIn] = Field(default_factory=list, max_length=50)
 
 
 class QuestionOut(ORM):
     id: int
     order: int
-    bank_key: str
     question_text: str
     correct_answer: str
     concept: str

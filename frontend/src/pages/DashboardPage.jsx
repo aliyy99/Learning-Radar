@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
 import {
@@ -108,35 +108,9 @@ function CreateClassForm({ onCreated }) {
 }
 
 export default function DashboardPage() {
-  const navigate = useNavigate()
   const classes = useApi(() => api.listClasses(), [])
   const assessments = useApi(() => api.listAssessments(), [])
   const health = useApi(() => api.health(), [])
-  const [demoError, setDemoError] = useState(null)
-  const [demoBusy, setDemoBusy] = useState(false)
-
-  async function startDemo() {
-    setDemoBusy(true)
-    setDemoError(null)
-    try {
-      const demoClass = classes.data?.find((c) => c.name === '7/A') ?? classes.data?.[0]
-      if (!demoClass) throw new Error('Demo class not found. Check the backend seed data.')
-      const bank = await api.questionBank()
-      const a = await api.createAssessment({
-        class_id: demoClass.id,
-        learning_objective: bank.learning_objectives[0],
-        subject: bank.subject,
-        topic: bank.topic,
-        question_keys: bank.questions.map((q) => q.bank_key),
-      })
-      navigate(`/assessments/${a.id}/answers?demo=1`)
-    } catch (err) {
-      setDemoError(err)
-    } finally {
-      setDemoBusy(false)
-    }
-  }
-
   const latestAnalyzed = assessments.data?.find((a) => a.diagnosis_count > 0)
   const llm = health.data?.llm
 
@@ -146,28 +120,18 @@ export default function DashboardPage() {
         eyebrow="Welcome"
         title="Overview of your class's learning status"
         subtitle="Learning Radar shows the possible misconceptions behind student answers along with their evidence, and offers actionable teaching recommendations. The final decision always belongs to the teacher."
-        actions={
-          <>
-            <Button variant="secondary" onClick={startDemo} disabled={demoBusy || classes.loading}>
-              {demoBusy ? 'Preparing…' : '▶ Start demo scenario'}
-            </Button>
-            <ButtonLink to="/assessments/new">+ New assessment</ButtonLink>
-          </>
-        }
+        actions={<ButtonLink to="/assessments/new">+ New assessment</ButtonLink>}
       />
       <div className="mb-4 space-y-2">
-        <ErrorBox error={demoError} />
         <ErrorBox error={health.error} />
         {llm && llm.enabled && (
           <p className="text-xs text-slate-500">
-            ✦ AI layer enabled: {llm.model}
-            {llm.fallback_models?.length > 0 && ` (fallback when busy: ${llm.fallback_models.join(', ')})`}. Every answer is analyzed by AI,
-            which also creates the error categories from your students' answers.
+            ✦ AI layer enabled. Every answer is analyzed by AI, which also creates the error categories from your students' answers.
           </p>
         )}
         {llm && !llm.enabled && (
           <p className="text-xs text-amber-700">
-            ⚠ The AI (LLM) is not configured, so analyses cannot run. Set LLM_PROVIDER=gemini and LLM_API_KEY in backend/.env.
+            ⚠ The AI (LLM) is not configured, so analyses cannot run. Set LLM_PROVIDER, LLM_API_KEY and LLM_MODEL in backend/.env.
             {llm.issue && <span className="text-amber-700"> ({llm.issue})</span>}
           </p>
         )}

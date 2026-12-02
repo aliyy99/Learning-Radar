@@ -44,3 +44,7 @@ def _migrate() -> None:
         if "target_misconception_codes" in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE questions DROP COLUMN target_misconception_codes"))
+        # Column of an older version that is no longer used.
+        if "bank_key" in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE questions DROP COLUMN bank_key"))

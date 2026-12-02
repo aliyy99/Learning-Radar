@@ -7,7 +7,7 @@ on to the next questions so that they can be reused (see diagnosis_engine).
 
 Providers:
 - `none`   -> NullProvider (LLM disabled; analysis cannot run)
-- `gemini` -> GeminiProvider (Google Gemini API, compatible with the free tier)
+- `cloud`  -> CloudLLMProvider (hosted LLM API; the model is set with LLM_MODEL)
 To add a new provider, write a class derived from `LLMProvider` and register it in the
 `_PROVIDERS` dictionary.
 
@@ -209,23 +209,22 @@ class LLMUnavailable(Exception):
 
 
 # For diagnosis quality only full (non-lite) text models are used.
-DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
 _DISALLOWED_MODEL_MARKERS = ("lite", "tts", "image", "transcribe", "embedding", "nano", "gemma", "robotics", "computer-use")
 
 
 def check_model_allowed(model: str) -> str:
     name = model.strip().removeprefix("models/")
     if not name:
-        raise ValueError("Model name is empty")
+        raise ValueError("LLM_MODEL is empty — set the model name in backend/.env")
     if any(m in name for m in _DISALLOWED_MODEL_MARKERS):
         raise ValueError(f"{name} is not used for diagnosis (lite/audio/image models are disabled)")
     return name
 
 
-# Gemini's schema-constrained JSON output (responseJsonSchema) — same contract as LLMQuestionOutput.
+# Schema-constrained JSON output (responseJsonSchema) — same contract as LLMQuestionOutput.
 _STR = {"type": "string"}
 _STR_LIST = {"type": "array", "items": _STR}
-GEMINI_RESPONSE_SCHEMA = {
+DIAGNOSIS_RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
         "question_id": _STR,
@@ -277,7 +276,7 @@ _SCHEMA_ERROR_HINTS = ("schema", "responsejsonschema", "unknown name", "invalid 
 
 
 def _parse_retry_delay(payload: dict) -> float | None:
-    """Converts RetryInfo.retryDelay ("17s") in a Gemini 429 response to seconds."""
+    """Converts RetryInfo.retryDelay ("17s") in a 429 response to seconds."""
     details = payload.get("error", {}).get("details", []) if isinstance(payload, dict) else []
     for d in details or []:
         delay = d.get("retryDelay")
@@ -289,8 +288,8 @@ def _parse_retry_delay(payload: dict) -> float | None:
     return None
 
 
-class GeminiProvider(LLMProvider):
-    """Google Gemini API (generateContent, REST). No extra SDK required.
+class CloudLLMProvider(LLMProvider):
+    """Hosted LLM API (generateContent, REST). No extra SDK required.
 
     - Primary model + fallback model chain (LLM_MODEL, LLM_FALLBACK_MODELS); lite models are rejected.
     - On temporary errors like 503/500 the same model is retried once, then the next model is tried.
@@ -300,7 +299,7 @@ class GeminiProvider(LLMProvider):
     messages.
     """
 
-    name = "gemini"
+    name = "cloud"
     supports_images = True
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -317,8 +316,8 @@ class GeminiProvider(LLMProvider):
         settings = get_settings()
         self.api_key = (api_key if api_key is not None else settings.llm_api_key).strip()
         if not self.api_key:
-            raise ValueError("LLM_API_KEY is empty — add your Gemini API key to backend/.env")
-        primary = check_model_allowed(model or settings.llm_model or DEFAULT_GEMINI_MODEL)
+            raise ValueError("LLM_API_KEY is empty — add your API key to backend/.env")
+        primary = check_model_allowed(model or settings.llm_model)
         if fallback_models is None:
             fallback_models = [m for m in settings.llm_fallback_models.split(",") if m.strip()]
         chain = [primary]
@@ -384,7 +383,7 @@ class GeminiProvider(LLMProvider):
         user_prompt: str,
         deadline: float | None = None,
         images: tuple[ImageInput, ...] = (),
-        schema: dict | None = GEMINI_RESPONSE_SCHEMA,
+        schema: dict | None = DIAGNOSIS_RESPONSE_SCHEMA,
     ) -> str:
         for _ in range(2):  # the second round is only for falling back to schema-less mode
             remaining = self._remaining(deadline)
@@ -415,19 +414,19 @@ class GeminiProvider(LLMProvider):
             if r.status_code in (500, 502, 503, 504):
                 raise LLMUnavailable(f"{model} temporarily unavailable (HTTP {r.status_code}): {msg}")
             if r.status_code >= 400:
-                raise RuntimeError(f"Gemini HTTP {r.status_code}: {msg}")
+                raise RuntimeError(f"LLM API HTTP {r.status_code}: {msg}")
 
             candidates = data.get("candidates") or []
             if not candidates:
                 reason = data.get("promptFeedback", {}).get("blockReason", "empty response")
-                raise RuntimeError(f"Gemini produced no response: {reason}")
+                raise RuntimeError(f"The model produced no response: {reason}")
             parts = candidates[0].get("content", {}).get("parts", []) or []
             # Skip thought parts, take only the answer text
             text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             if not text.strip():
-                raise RuntimeError(f"Gemini returned empty text (finishReason={candidates[0].get('finishReason')})")
+                raise RuntimeError(f"The model returned empty text (finishReason={candidates[0].get('finishReason')})")
             return text
-        raise RuntimeError("Gemini request was rejected in schema-less mode too")
+        raise RuntimeError("The request was rejected in schema-less mode too")
 
     def complete_json(self, system_prompt: str, user_prompt: str, deadline: float | None = None) -> str:
         return self._generate(system_prompt, user_prompt, deadline)
@@ -448,7 +447,7 @@ class GeminiProvider(LLMProvider):
         user_prompt: str,
         deadline: float | None = None,
         images: tuple[ImageInput, ...] = (),
-        schema: dict | None = GEMINI_RESPONSE_SCHEMA,
+        schema: dict | None = DIAGNOSIS_RESPONSE_SCHEMA,
     ) -> str:
         """Primary model + fallback chain, shared by text and image requests."""
         unavailable: LLMUnavailable | None = None
@@ -479,14 +478,14 @@ class GeminiProvider(LLMProvider):
                     break
         if rate_limited is not None and unavailable is None:
             raise rate_limited
-        raise unavailable or rate_limited or RuntimeError("No Gemini model available")
+        raise unavailable or rate_limited or RuntimeError("No model available")
 
     def list_models(self) -> list[str]:
         """Lists models that support generateContent (for the setup check)."""
         r = self._client.get("/models", params={"pageSize": 200})
         if r.status_code >= 400:
             msg = str(self._json(r).get("error", {}).get("message", ""))
-            raise RuntimeError(f"Gemini HTTP {r.status_code}: {msg[:200]}")
+            raise RuntimeError(f"LLM API HTTP {r.status_code}: {msg[:200]}")
         return sorted(
             m["name"].removeprefix("models/")
             for m in self._json(r).get("models", [])
@@ -494,7 +493,7 @@ class GeminiProvider(LLMProvider):
         )
 
 
-_PROVIDERS: dict[str, type[LLMProvider]] = {"none": NullProvider, "gemini": GeminiProvider}
+_PROVIDERS: dict[str, type[LLMProvider]] = {"none": NullProvider, "cloud": CloudLLMProvider}
 _last_provider_issue: str | None = None
 _provider: LLMProvider | None = None
 _provider_lock = threading.Lock()
@@ -766,7 +765,7 @@ class AIService:
                 self._consecutive_unavailable += 1
                 if self._consecutive_unavailable >= 2:
                     self._halt(
-                        f"Gemini models are currently busy or not responding ({exc}); "
+                        f"The AI models are currently busy or not responding ({exc}); "
                         "the remaining answers could not be analyzed. You can run it again a bit later."
                     )
                 return None
