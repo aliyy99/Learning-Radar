@@ -26,6 +26,7 @@ Security/privacy:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -104,8 +105,8 @@ class LLMQuestionOutput(BaseModel):
     diagnoses: list[LLMAnswerDiagnosis] = Field(min_length=1)
 
 
-def parse_llm_output(raw: str | None) -> LLMQuestionOutput | None:
-    """Converts raw LLM text into validated output. None if invalid (controlled error handling)."""
+def extract_json_object(raw: str | None) -> dict | None:
+    """Pulls the single JSON object out of raw LLM text (strips ```json fences and surrounding text)."""
     if not raw:
         return None
     text = raw.strip()
@@ -124,6 +125,14 @@ def parse_llm_output(raw: str | None) -> LLMQuestionOutput | None:
     except json.JSONDecodeError as exc:
         logger.warning("LLM output is not valid JSON: %s", exc)
         return None
+    return data if isinstance(data, dict) else None
+
+
+def parse_llm_output(raw: str | None) -> LLMQuestionOutput | None:
+    """Converts raw LLM text into validated output. None if invalid (controlled error handling)."""
+    data = extract_json_object(raw)
+    if data is None:
+        return None
     try:
         return LLMQuestionOutput.model_validate(data)
     except ValidationError as exc:
@@ -134,12 +143,32 @@ def parse_llm_output(raw: str | None) -> LLMQuestionOutput | None:
 # ---------------------------------------------------------------------------
 # Provider abstraction
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ImageInput:
+    """An image sent to a multimodal model (e.g. a photo of a worksheet)."""
+
+    mime_type: str
+    data: bytes
+
+
 class LLMProvider(ABC):
     name: str = "base"
+    supports_images: bool = False
 
     @property
     def enabled(self) -> bool:
         return True
+
+    def complete_vision_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        images: list[ImageInput],
+        schema: dict | None = None,
+        deadline: float | None = None,
+    ) -> str:
+        """Like complete_json, but the model also sees the images. `schema` is the JSON schema of the answer."""
+        raise NotImplementedError(f"The {self.name} provider cannot read images")
 
     @abstractmethod
     def complete_json(self, system_prompt: str, user_prompt: str, deadline: float | None = None) -> str:
@@ -272,6 +301,7 @@ class GeminiProvider(LLMProvider):
     """
 
     name = "gemini"
+    supports_images = True
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
     def __init__(
@@ -326,13 +356,20 @@ class GeminiProvider(LLMProvider):
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _body(self, system_prompt: str, user_prompt: str) -> dict:
+    def _body(
+        self, system_prompt: str, user_prompt: str, images: tuple[ImageInput, ...] = (), schema: dict | None = None
+    ) -> dict:
         gen: dict = {"responseMimeType": "application/json"}
-        if self._use_schema:
-            gen["responseJsonSchema"] = GEMINI_RESPONSE_SCHEMA
+        if self._use_schema and schema is not None:
+            gen["responseJsonSchema"] = schema
+        parts: list[dict] = [
+            {"inlineData": {"mimeType": img.mime_type, "data": base64.b64encode(img.data).decode("ascii")}}
+            for img in images
+        ]
+        parts.append({"text": user_prompt})
         return {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": gen,
         }
 
@@ -340,7 +377,15 @@ class GeminiProvider(LLMProvider):
     def _remaining(deadline: float | None) -> float | None:
         return None if deadline is None else deadline - time.monotonic()
 
-    def _call_model(self, model: str, system_prompt: str, user_prompt: str, deadline: float | None = None) -> str:
+    def _call_model(
+        self,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        deadline: float | None = None,
+        images: tuple[ImageInput, ...] = (),
+        schema: dict | None = GEMINI_RESPONSE_SCHEMA,
+    ) -> str:
         for _ in range(2):  # the second round is only for falling back to schema-less mode
             remaining = self._remaining(deadline)
             if remaining is not None and remaining < 2:
@@ -348,7 +393,9 @@ class GeminiProvider(LLMProvider):
             timeout = self._timeout if remaining is None else min(self._timeout, remaining)
             try:
                 r = self._client.post(
-                    f"/models/{model}:generateContent", json=self._body(system_prompt, user_prompt), timeout=timeout
+                    f"/models/{model}:generateContent",
+                    json=self._body(system_prompt, user_prompt, images, schema),
+                    timeout=timeout,
                 )
             except httpx.TimeoutException as exc:
                 raise LLMUnavailable(f"{model} timed out", timeout=True) from exc
@@ -383,6 +430,27 @@ class GeminiProvider(LLMProvider):
         raise RuntimeError("Gemini request was rejected in schema-less mode too")
 
     def complete_json(self, system_prompt: str, user_prompt: str, deadline: float | None = None) -> str:
+        return self._generate(system_prompt, user_prompt, deadline)
+
+    def complete_vision_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        images: list[ImageInput],
+        schema: dict | None = None,
+        deadline: float | None = None,
+    ) -> str:
+        return self._generate(system_prompt, user_prompt, deadline, tuple(images), schema)
+
+    def _generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        deadline: float | None = None,
+        images: tuple[ImageInput, ...] = (),
+        schema: dict | None = GEMINI_RESPONSE_SCHEMA,
+    ) -> str:
+        """Primary model + fallback chain, shared by text and image requests."""
         unavailable: LLMUnavailable | None = None
         rate_limited: LLMRateLimited | None = None
         self._local.model = None
@@ -393,7 +461,7 @@ class GeminiProvider(LLMProvider):
                 break
             for attempt in (1, 2):
                 try:
-                    text = self._call_model(model, system_prompt, user_prompt, deadline)
+                    text = self._call_model(model, system_prompt, user_prompt, deadline, images, schema)
                     self._local.model = model
                     return text
                 except LLMUnavailable as exc:

@@ -16,9 +16,7 @@ def create_assessment(db: Session, payload: AssessmentCreate) -> Assessment:
     school_class = db.get(SchoolClass, payload.class_id)
     if school_class is None:
         raise HTTPException(404, "Class not found")
-    keys = payload.question_keys
-    if keys is None:
-        keys = [] if payload.custom_questions else [q["bank_key"] for q in QUESTION_BANK]
+    keys = payload.question_keys or []
     if not keys and not payload.custom_questions:
         raise HTTPException(400, "Add at least one question")
     unknown = [k for k in keys if k not in QUESTION_BANK_BY_KEY]

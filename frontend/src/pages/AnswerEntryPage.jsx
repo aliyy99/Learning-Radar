@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, Card, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { Button, CameraIcon, Card, ErrorBox, Notice, PageHeader, PhotoButton, Spinner } from '../components/ui'
+import { preparePhotos } from '../utils/photo'
 
 const key = (sid, qid) => `${sid}:${qid}`
 
@@ -46,6 +47,12 @@ export default function AnswerEntryPage() {
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteText, setPasteText] = useState('')
   const [pasteErrors, setPasteErrors] = useState([])
+  const [photoOpen, setPhotoOpen] = useState(false)
+  const [photoStudent, setPhotoStudent] = useState('') // '' = recognize from the name on the paper
+  const [reading, setReading] = useState(false)
+  const [photoError, setPhotoError] = useState(null)
+  const [pendingPhoto, setPendingPhoto] = useState(null) // read, but the student is not known yet
+  const [photoLog, setPhotoLog] = useState([])
 
   const questions = assessment.data?.questions ?? []
 
@@ -84,6 +91,47 @@ export default function AnswerEntryPage() {
       setStatus({ tone: 'info', text: `${demo.answers.length} synthetic demo answers loaded. Review them and click “Save” to store them.` })
     } catch (err) {
       setError(err)
+    }
+  }
+
+  function applyPhotoAnswers(res, studentId) {
+    const sid = Number(studentId)
+    const s = students.data.find((x) => x.id === sid)
+    setCells((c) => {
+      const next = { ...c }
+      res.answers.forEach((a) => (next[key(sid, a.question_id)] = { answer: a.answer, reasoning: a.reasoning ?? '' }))
+      return next
+    })
+    if (res.answers.some((a) => a.reasoning)) setExpanded((e) => ({ ...e, [sid]: true }))
+    setDirty(true)
+    setPendingPhoto(null)
+    setPhotoStudent('')
+    const labels = res.answers.map((a) => a.label).join(', ')
+    setPhotoLog((log) => [
+      {
+        id: Date.now(),
+        student: s ? `${s.student_code} ${s.name}` : `#${sid}`,
+        text: res.answers.length ? `${labels} filled${res.student_detected ? ' (student recognized from the paper)' : ''}` : 'no answers found',
+        notes: res.notes.filter((n) => !n.includes('choose the student')),
+      },
+      ...log.slice(0, 9),
+    ])
+    setStatus({ tone: 'info', text: `Answers read from the photo were put in the table for ${s?.student_code ?? 'the student'}. Check them, then save.` })
+  }
+
+  async function readPhoto(files) {
+    setReading(true)
+    setPhotoError(null)
+    setPendingPhoto(null)
+    try {
+      const images = await preparePhotos(files)
+      const res = await api.answersFromPhoto(assessmentId, { images, student_id: photoStudent ? Number(photoStudent) : null })
+      if (res.student_id == null) setPendingPhoto(res)
+      else applyPhotoAnswers(res, res.student_id)
+    } catch (err) {
+      setPhotoError(err)
+    } finally {
+      setReading(false)
     }
   }
 
@@ -153,6 +201,10 @@ export default function AnswerEntryPage() {
             <Button variant="secondary" onClick={loadDemo} disabled={busy}>
               Load demo answers
             </Button>
+            <Button variant={photoOpen ? 'primary' : 'secondary'} onClick={() => setPhotoOpen((o) => !o)} disabled={busy}>
+              <CameraIcon />
+              Read from photo
+            </Button>
             <Button variant="secondary" onClick={() => setPasteOpen((o) => !o)} disabled={busy}>
               Bulk paste
             </Button>
@@ -174,6 +226,81 @@ export default function AnswerEntryPage() {
         )}
         {status && <Notice tone={status.tone}>{status.text}</Notice>}
         <ErrorBox error={error} />
+        {photoOpen && (
+          <Card
+            title="Read answers from a photo"
+            subtitle="Photograph one student's paper (several pages are fine). AI copies each final answer and the working steps / explanation into the table — it does not correct them."
+          >
+            <div className="flex flex-wrap items-end gap-3 text-sm">
+              <label className="block">
+                <span className="font-medium text-slate-700">Student</span>
+                <select
+                  value={photoStudent}
+                  onChange={(e) => setPhotoStudent(e.target.value)}
+                  disabled={reading}
+                  className="mt-1 block w-80 rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="">Recognize from the name on the paper</option>
+                  {students.data?.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.student_code} {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <PhotoButton onFiles={readPhoto} busy={reading} disabled={busy || !!pendingPhoto}>
+                Take / choose photo
+              </PhotoButton>
+              <Button variant="ghost" onClick={() => setPhotoOpen(false)} disabled={reading}>
+                Close
+              </Button>
+            </div>
+            <div className="mt-3 space-y-2">
+              <ErrorBox error={photoError} />
+              {pendingPhoto && (
+                <Notice tone="warn">
+                  <p>
+                    {pendingPhoto.answers.length} answer(s) were read
+                    {pendingPhoto.name_on_paper ? ` (name on the paper: “${pendingPhoto.name_on_paper}”)` : ''}, but the student could not be
+                    recognized. Whose paper is this?
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <select
+                      aria-label="Student for the photo"
+                      defaultValue=""
+                      onChange={(e) => e.target.value && applyPhotoAnswers(pendingPhoto, e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900"
+                    >
+                      <option value="">Choose the student…</option>
+                      {students.data?.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.student_code} {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <Button variant="ghost" onClick={() => setPendingPhoto(null)}>
+                      Discard
+                    </Button>
+                  </div>
+                </Notice>
+              )}
+              {photoLog.length > 0 && (
+                <ul className="space-y-1 text-xs text-slate-600">
+                  {photoLog.map((l) => (
+                    <li key={l.id}>
+                      <b className="text-slate-800">{l.student}</b>: {l.text}
+                      {l.notes.map((n) => (
+                        <span key={n} className="ml-1 text-amber-800">
+                          · {n}
+                        </span>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Card>
+        )}
         {pasteOpen && (
           <Card title="Bulk paste" subtitle="Each line: student code ; question label ; answer ; reasoning (tab-separated spreadsheet rows are also accepted)">
             <textarea

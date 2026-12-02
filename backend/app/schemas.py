@@ -1,6 +1,7 @@
 """API request/response schemas (Pydantic v2)."""
 
 from datetime import datetime
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,9 +52,9 @@ class AssessmentCreate(BaseModel):
     subject: str = Field(default="Mathematics", min_length=1, max_length=100)
     topic: str = Field(default="Fractions", min_length=1, max_length=100)
     learning_objective: str = Field(min_length=1)
-    # Ready-made questions from the bank. If both this and custom_questions are left out, all bank questions are used.
+    # Ready-made questions from the bank (used only by the demo scenario; the teacher's form sends none).
     question_keys: list[str] | None = None
-    # Teacher-written questions, added after the bank questions.
+    # Teacher-written questions (typed or read from a photo), added after any bank questions.
     custom_questions: list[CustomQuestionIn] = Field(default_factory=list, max_length=50)
 
 
@@ -131,3 +132,53 @@ class DiagnosisOut(ORM):
     recommendation: str
     source: str
     created_at: datetime
+
+
+# --- Photo import (reading worksheets with AI) ---
+# Photos are sent as base64 strings (a data: URL prefix is accepted); ~8 MB of image ≈ 11 MB of base64.
+PhotoData = Annotated[str, Field(min_length=1, max_length=12_000_000)]
+
+
+class QuestionPhotoIn(BaseModel):
+    images: list[PhotoData] = Field(min_length=1, max_length=6)
+    subject: str = Field(default="", max_length=100)
+    topic: str = Field(default="", max_length=100)
+    grade: int | None = Field(default=None, ge=1, le=12)
+
+
+class PhotoQuestionOut(BaseModel):
+    question_text: str
+    correct_answer: str
+    concept: str
+    # on_page = read from the photo; solved = worked out by AI (check it); unknown = fill it in
+    answer_source: str
+
+
+class QuestionPhotoOut(BaseModel):
+    questions: list[PhotoQuestionOut]
+    notes: str = ""
+    model: str | None = None
+
+
+class AnswerPhotoIn(BaseModel):
+    images: list[PhotoData] = Field(min_length=1, max_length=6)
+    # Whose paper this is. If omitted, the name/number written on the paper is matched to the class roster.
+    student_id: int | None = None
+
+
+class PhotoAnswerOut(BaseModel):
+    question_id: int
+    label: str
+    answer: str
+    reasoning: str
+
+
+class AnswerPhotoOut(BaseModel):
+    assessment_id: int
+    # None when the student was not given and could not be recognized from the paper — the teacher picks one.
+    student_id: int | None
+    student_detected: bool = False
+    name_on_paper: str = ""
+    answers: list[PhotoAnswerOut]
+    notes: list[str] = []
+    model: str | None = None

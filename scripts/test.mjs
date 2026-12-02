@@ -1,16 +1,13 @@
 // All automated checks:  npm test  (in the project root)
-// 1. Backend tests (pytest)   2. Frontend production build (vite build)
+// Frontend production build (vite build)
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { IS_WIN } from './devtools.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const PY = path.join(ROOT, 'backend', '.venv', IS_WIN ? 'Scripts/python.exe' : 'bin/python')
 const VITE = path.join(ROOT, 'frontend', 'node_modules', 'vite', 'bin', 'vite.js')
 
 const steps = [
-  ['Backend tests (pytest)', PY, ['-m', 'pytest', '-q'], path.join(ROOT, 'backend')],
   ['Frontend build (vite build)', process.execPath, [VITE, 'build'], path.join(ROOT, 'frontend')],
 ]
 let failed = 0

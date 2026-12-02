@@ -167,3 +167,39 @@ export function Disclaimers({ items }) {
     </ul>
   )
 }
+
+export function CameraIcon({ className = 'h-4 w-4' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </svg>
+  )
+}
+
+// A button that opens the camera (on phones) or the file picker; several pages can be chosen at once.
+export function PhotoButton({ onFiles, busy = false, disabled = false, variant = 'primary', children = 'Add from photo', className = '' }) {
+  const off = busy || disabled
+  return (
+    <label
+      className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-within:ring-2 focus-within:ring-brand/40 ${
+        off ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+      } ${BTN[variant]} ${className}`}
+    >
+      {busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : <CameraIcon />}
+      {busy ? 'Reading photo…' : children}
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        disabled={off}
+        className="sr-only"
+        onChange={(e) => {
+          const files = e.target.files
+          if (files?.length) onFiles(files)
+          e.target.value = '' // the same photo can be chosen again
+        }}
+      />
+    </label>
+  )
+}

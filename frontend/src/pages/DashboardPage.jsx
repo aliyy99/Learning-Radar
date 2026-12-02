@@ -127,6 +127,7 @@ export default function DashboardPage() {
         learning_objective: bank.learning_objectives[0],
         subject: bank.subject,
         topic: bank.topic,
+        question_keys: bank.questions.map((q) => q.bank_key),
       })
       navigate(`/assessments/${a.id}/answers?demo=1`)
     } catch (err) {

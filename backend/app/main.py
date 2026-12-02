@@ -9,8 +9,7 @@ from fastapi.responses import JSONResponse
 
 from .config import get_settings
 from .database import init_db
-from .routes import answers, assessments, classes, dashboard, diagnosis, students
-from .seed import seed_if_empty
+from .routes import answers, assessments, classes, dashboard, diagnosis, photo_import, students
 from .services.ai_service import ai_status
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -19,8 +18,7 @@ logger = logging.getLogger("learning_radar")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    seed_if_empty()  # creates the 7/A demo class on first run
+    init_db()  # starts with an empty database; demo data only via `python -m app.seed`
     yield
 
 
@@ -40,7 +38,10 @@ async def unhandled_error(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred."})
 
 
-for r in (classes.router, students.router, assessments.router, answers.router, diagnosis.router, dashboard.router):
+for r in (
+    classes.router, students.router, assessments.router, answers.router, diagnosis.router, dashboard.router,
+    photo_import.router,
+):
     app.include_router(r)
 
 

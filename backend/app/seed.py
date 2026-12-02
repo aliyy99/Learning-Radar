@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .data.demo_answers import DEMO_STUDENTS
-from .data.question_bank import LEARNING_OBJECTIVES
+from .data.question_bank import LEARNING_OBJECTIVES, QUESTION_BANK
 from .database import Base, SessionLocal, engine, init_db
 from .models import SchoolClass, Student, StudentAnswer
 from .schemas import AssessmentCreate
@@ -41,7 +41,9 @@ def seed_assessment_with_answers(db: Session, c: SchoolClass) -> int:
     from .routes.assessments import create_assessment
 
     a = create_assessment(
-        db, AssessmentCreate(class_id=c.id, learning_objective=LEARNING_OBJECTIVES[0])
+        db, AssessmentCreate(
+            class_id=c.id, learning_objective=LEARNING_OBJECTIVES[0], question_keys=[q["bank_key"] for q in QUESTION_BANK]
+        )
     )
     by_code = {s.student_code: s for s in c.students}
     q_by_key = {q.bank_key: q for q in a.questions}
@@ -60,12 +62,6 @@ def seed_assessment_with_answers(db: Session, c: SchoolClass) -> int:
             )
     db.commit()
     return a.id
-
-
-def seed_if_empty() -> None:
-    with SessionLocal() as db:
-        if db.scalar(select(SchoolClass.id).limit(1)) is None:
-            seed_base(db)
 
 
 def main() -> None:
