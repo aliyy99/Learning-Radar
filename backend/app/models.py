@@ -54,7 +54,6 @@ class Assessment(Base):
     title: Mapped[str] = mapped_column(String(200))
     subject: Mapped[str] = mapped_column(String(100))
     topic: Mapped[str] = mapped_column(String(100))
-    learning_objective: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     school_class: Mapped[SchoolClass] = relationship(back_populates="assessments")

@@ -16,6 +16,11 @@ class ClassCreate(BaseModel):
     grade: int = Field(ge=1, le=12)
 
 
+class ClassUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=50)
+    grade: int | None = Field(default=None, ge=1, le=12)
+
+
 class ClassOut(ORM):
     id: int
     name: str
@@ -28,6 +33,11 @@ class StudentCreate(BaseModel):
     class_id: int
     name: str = Field(min_length=1, max_length=100)
     student_code: str = Field(min_length=1, max_length=20)
+
+
+class StudentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    student_code: str | None = Field(default=None, min_length=1, max_length=20)
 
 
 class StudentOut(ORM):
@@ -48,10 +58,8 @@ class QuestionIn(BaseModel):
 
 class AssessmentCreate(BaseModel):
     class_id: int
-    title: str | None = Field(default=None, max_length=200)
     subject: str = Field(min_length=1, max_length=100)
     topic: str = Field(min_length=1, max_length=100)
-    learning_objective: str = Field(min_length=1)
     questions: list[QuestionIn] = Field(default_factory=list, max_length=50)
 
 
@@ -71,7 +79,6 @@ class AssessmentOut(ORM):
     title: str
     subject: str
     topic: str
-    learning_objective: str
     created_at: datetime
     questions: list[QuestionOut] = []
     answer_count: int = 0

@@ -570,7 +570,7 @@ Error categories:
   activity_title, method, duration_minutes, materials, steps (3-5) and followup_questions (2-3) to check understanding.
 
 Rules:
-- Rely only on the given question, correct answer, student answers, reasoning, topic and learning objective.
+- Rely only on the given question, correct answer, student answers, reasoning, subject and topic.
 - NEVER comment on a student's personality, intelligence or long-term ability. Do not grade.
 - Return exactly one diagnosis for every student_id in the input.
 - Write all text fields in English. In text fields say "the student"; never write the student_id reference.
@@ -605,7 +605,6 @@ class AIRequest:
     subject: str = ""
     topic: str = ""
     grade: int | None = None
-    learning_objective: str = ""
     existing_categories: list[dict] = field(default_factory=list)  # [{code, name, description}]
     next_category_code: str = "C1"
 
@@ -616,7 +615,6 @@ def build_user_prompt(req: AIRequest) -> str:
             "subject": req.subject,
             "topic": req.topic,
             "grade": req.grade,
-            "learning_objective": req.learning_objective,
             "question_id": req.question_id,
             "question": req.question_text,
             "concept": req.concept,

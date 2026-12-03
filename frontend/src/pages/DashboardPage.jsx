@@ -148,7 +148,7 @@ export default function DashboardPage() {
                   <Link to={`/classes/${c.id}`} className="flex items-center justify-between py-3 hover:text-brand">
                     <span>
                       <span className="font-medium">{c.name}</span>
-                      <span className="ml-2 text-sm text-slate-500">Grade {c.grade} · Mathematics</span>
+                      <span className="ml-2 text-sm text-slate-500">Grade {c.grade}</span>
                     </span>
                     <span className="text-sm tabular-nums text-slate-600">{c.student_count} students</span>
                   </Link>

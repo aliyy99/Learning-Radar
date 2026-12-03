@@ -88,8 +88,6 @@ export default function AssessmentCreatePage() {
   const [classId, setClassId] = useState(params.get('classId') ?? '')
   const [subject, setSubject] = useState('')
   const [topic, setTopic] = useState('')
-  const [objective, setObjective] = useState('')
-  const [title, setTitle] = useState('')
   const [custom, setCustom] = useState([])
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -134,10 +132,8 @@ export default function AssessmentCreatePage() {
     try {
       const a = await api.createAssessment({
         class_id: Number(classId),
-        title: title.trim() || undefined,
         subject: subject.trim(),
         topic: topic.trim(),
-        learning_objective: objective.trim(),
         questions: custom.map(({ question_text, correct_answer, concept }) => ({
           question_text: question_text.trim(),
           correct_answer: correct_answer.trim(),
@@ -155,7 +151,7 @@ export default function AssessmentCreatePage() {
 
   const canSubmit =
     !busy && !reading && classId && total > 0 && !missingAnswers && custom.every((q) => q.question_text.trim()) &&
-    subject.trim() && topic.trim() && objective.trim()
+    subject.trim() && topic.trim()
 
   return (
     <>
@@ -193,19 +189,6 @@ export default function AssessmentCreatePage() {
                 <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Fractions" className={INPUT} />
               </label>
             </div>
-            <label className="block">
-              <span className="font-medium text-slate-700">Learning objective</span>
-              <input
-                value={objective}
-                onChange={(e) => setObjective(e.target.value)}
-                placeholder="What should the students be able to do?"
-                className={INPUT}
-              />
-            </label>
-            <label className="block">
-              <span className="font-medium text-slate-700">Title (optional)</span>
-              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`${topic || 'Topic'} Diagnostic Assessment`} className={INPUT} />
-            </label>
             <Button className="w-full" onClick={submit} disabled={!canSubmit}>
               {busy ? 'Creating…' : `Start assessment (${total} questions) →`}
             </Button>

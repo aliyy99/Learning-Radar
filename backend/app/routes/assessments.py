@@ -16,12 +16,13 @@ def create_assessment(db: Session, payload: AssessmentCreate) -> Assessment:
         raise HTTPException(404, "Class not found")
     if not payload.questions:
         raise HTTPException(400, "Add at least one question")
+    if not payload.subject.strip() or not payload.topic.strip():
+        raise HTTPException(400, "Subject and topic cannot be empty")
     a = Assessment(
         class_id=school_class.id,
-        title=(payload.title or f"{payload.topic} Diagnostic Assessment").strip(),
-        subject=payload.subject,
-        topic=payload.topic,
-        learning_objective=payload.learning_objective,
+        title=f"{payload.topic.strip()} Diagnostic Assessment",
+        subject=payload.subject.strip(),
+        topic=payload.topic.strip(),
     )
     for q in payload.questions:
         a.questions.append(
@@ -60,7 +61,6 @@ def assessment_out(db: Session, a: Assessment) -> AssessmentOut:
         title=a.title,
         subject=a.subject,
         topic=a.topic,
-        learning_objective=a.learning_objective,
         created_at=a.created_at,
         questions=questions,
         answer_count=answer_count,

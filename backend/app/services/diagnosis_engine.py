@@ -53,7 +53,6 @@ class AnalysisContext:
     subject: str = ""
     topic: str = ""
     grade: int | None = None
-    learning_objective: str = ""
 
 
 @dataclass
@@ -254,7 +253,6 @@ def diagnose_items(
                     subject=context.subject,
                     topic=context.topic,
                     grade=context.grade,
-                    learning_objective=context.learning_objective,
                     existing_categories=[
                         {"code": c.code, "name": c.name, "description": c.description} for c in categories.values()
                     ],
@@ -325,7 +323,6 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
         subject=assessment.subject,
         topic=assessment.topic,
         grade=assessment.school_class.grade,
-        learning_objective=assessment.learning_objective,
     )
     res = diagnose_items(inputs, ai, context)
     items = res.items

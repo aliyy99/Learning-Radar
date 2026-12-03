@@ -152,7 +152,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             "title": assessment.title,
             "subject": assessment.subject,
             "topic": assessment.topic,
-            "learning_objective": assessment.learning_objective,
             "class_id": assessment.class_id,
             "class_name": assessment.school_class.name,
         },

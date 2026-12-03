@@ -192,7 +192,7 @@ export default function DiagnosisDashboardPage() {
       <PageHeader
         eyebrow={`${d.assessment.class_name} · ${d.assessment.subject} · ${d.assessment.topic}`}
         title="Learning Map"
-        subtitle={`Learning objective: ${d.assessment.learning_objective}`}
+        subtitle={d.assessment.title}
         actions={
           <>
             <ButtonLink to={`/assessments/${assessmentId}/answers`} variant="secondary">
@@ -268,7 +268,7 @@ export default function DiagnosisDashboardPage() {
             >
               <MisconceptionChart distribution={d.distribution} unclear={s.students_unclear} />
             </Card>
-            <Card title="Learning objective map" subtitle="Correct-answer rate per question / concept" className="xl:col-span-2">
+            <Card title="Results by question" subtitle="Correct-answer rate per question / concept" className="xl:col-span-2">
               <QuestionMapChart stats={d.question_stats} />
               <ul className="mt-3 space-y-1 text-xs text-slate-600">
                 {d.question_stats.map((q) => (

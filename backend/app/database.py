@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -13,6 +13,16 @@ engine = create_engine(
     settings.database_url,
     connect_args={"check_same_thread": False} if settings.database_url.startswith("sqlite") else {},
 )
+if settings.database_url.startswith("sqlite"):
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_foreign_keys(dbapi_conn, _record) -> None:
+        """SQLite ignores foreign keys by default; enforce them so a deleted row cannot leave orphans behind."""
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
@@ -48,3 +58,8 @@ def _migrate() -> None:
         if "bank_key" in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE questions DROP COLUMN bank_key"))
+    if "assessments" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("assessments")}
+        if "learning_objective" in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE assessments DROP COLUMN learning_objective"))
