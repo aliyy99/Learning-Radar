@@ -1,5 +1,3 @@
-"""Application configuration. Values are read from backend/.env or environment variables."""
-
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,22 +12,6 @@ class Settings(BaseSettings):
     )
 
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'learning_radar.db').as_posix()}"
-
-    # LLM settings — the key is kept only on the backend.
-    llm_provider: str = "none"
-    llm_api_key: str = ""
-    llm_model: str = ""
-    # Fallbacks tried in order while the primary model is busy/unreachable (comma-separated; empty = no fallback)
-    llm_fallback_models: str = ""
-    # One call analyzes a whole batch of answers, so it can take longer than a single-answer call
-    llm_timeout_seconds: float = 120.0
-    # How many students' answers to one question are sent to the LLM in a single call
-    llm_batch_size: int = 30
-    # Free tier protection
-    llm_max_calls_per_run: int = 15
-    llm_min_interval_seconds: float = 4.0
-    # Total time allotted to AI in one analysis; answers not reached in time are marked as not analyzed
-    llm_run_budget_seconds: float = 300.0
 
     frontend_origin: str = "http://localhost:5173"
 

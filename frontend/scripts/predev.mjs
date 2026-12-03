@@ -1,6 +1,3 @@
-// Check before `npm run dev` (in the frontend folder):
-// - If port 5173 is taken, explains which process holds it and stops (instead of Vite's lock error)
-// - Warns if the backend (8000) is down; the frontend still starts
 import { describeBusyPort, isPortInUse } from '../../scripts/devtools.mjs'
 
 const busy = await describeBusyPort(5173, 'Frontend (Vite)')

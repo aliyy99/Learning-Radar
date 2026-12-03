@@ -1,5 +1,3 @@
-"""Data aggregation for the diagnosis dashboard (PRD Screens 4 and 6)."""
-
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -56,7 +54,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
     strongest = strongest_status_by_code(diag_dicts)
     unclear = students_needing_info(diag_dicts)
 
-    # Misconception distribution — at the student level, by strongest status
     dist: dict[str, dict[str, int]] = {c: {"confirmed": 0, "likely": 0, "followup": 0, "unknown": 0, "total": 0} for c in cat_name}
     for codes in strongest.values():
         for code, st in codes.items():
@@ -67,7 +64,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             dist[code]["total"] += 1
     distribution = [{"code": c, "name": cat_name[c], **dist[c]} for c in cat_name]
 
-    # Success map per question / concept
     by_q: dict[int, list[dict]] = defaultdict(list)
     for d in diag_dicts:
         by_q[d["question_id"]].append(d)
@@ -102,7 +98,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             }
         )
 
-    # Student × question matrix
     matrix: dict[int, dict[int, dict]] = defaultdict(dict)
     for r in rows:
         matrix[r.student_id][r.question_id] = {
@@ -166,7 +161,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             "not_analyzed_answers": not_analyzed,
             "students_needing_followup": len(followup_students),
             "overall_success_rate": round(total_correct / total_answers, 3) if total_answers else None,
-            "analysis_mode": "llm",
             "analyzed_at": last.isoformat() if last else None,
         },
         "distribution": distribution,

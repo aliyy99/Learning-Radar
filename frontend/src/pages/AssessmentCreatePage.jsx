@@ -13,7 +13,6 @@ const SOURCE_BADGE = {
   on_page: { text: 'From document', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
 }
 
-// One question read from the teacher's document, editable in place (the AI may misread something).
 function CustomQuestionItem({ index, q, onChange, onRemove }) {
   const set = (k) => (e) => onChange({ ...q, [k]: e.target.value, ...(k === 'correct_answer' ? { answer_source: 'checked' } : {}) })
   const missing = !q.correct_answer.trim()

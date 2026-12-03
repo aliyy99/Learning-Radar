@@ -178,8 +178,6 @@ export function DocumentIcon({ className = 'h-4 w-4' }) {
   )
 }
 
-// A button that opens the file picker (on phones also the camera). Any file type is accepted — photos, scans,
-// PDF, Word, ... — and several files can be chosen at once; the server tells the teacher if it cannot read one.
 export function DocumentButton({ onFiles, busy = false, disabled = false, variant = 'primary', children = 'Add document', className = '' }) {
   const off = busy || disabled
   return (

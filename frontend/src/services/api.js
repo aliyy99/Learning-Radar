@@ -1,5 +1,3 @@
-// Backend API client. All requests go to /api on the same origin (Vite proxy).
-
 export class ApiError extends Error {
   constructor(message, status) {
     super(message)
@@ -48,7 +46,6 @@ export const api = {
   getAnswers: (id) => request(`/assessments/${id}/answers`),
   saveAnswers: (assessmentId, answers) =>
     request('/answers/bulk', { method: 'POST', body: { assessment_id: assessmentId, answers } }),
-  // Document import (AI reads photos, PDF, Word, ...; nothing is saved until the teacher confirms)
   questionsFromDocument: (payload) => request('/document-import/questions', { method: 'POST', body: payload }),
   answersFromDocument: (assessmentId, payload) =>
     request(`/assessments/${assessmentId}/document-answers`, { method: 'POST', body: payload }),

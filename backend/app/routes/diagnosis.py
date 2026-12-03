@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Diagnosis, StudentAnswer
 from ..schemas import DiagnosisOut
-from ..services.diagnosis_engine import AIUnavailableError, AnalysisFailedError, run_assessment_diagnosis
+from ..services.diagnosis_engine import AnalysisFailedError, AnalyzerUnavailableError, run_assessment_diagnosis
 from .assessments import get_assessment_or_404
 
 router = APIRouter(prefix="/api/diagnosis", tags=["diagnosis"])
@@ -13,11 +13,6 @@ router = APIRouter(prefix="/api/diagnosis", tags=["diagnosis"])
 
 @router.post("/{assessment_id}")
 def start_diagnosis(assessment_id: int, db: Session = Depends(get_db)):
-    """Starts the analysis: every answer is analyzed by the LLM.
-
-    503 if the LLM is not configured or could not analyze any answer (previous results are then kept).
-    Answers the LLM could not reach in this run are saved as "not analyzed".
-    """
     a = get_assessment_or_404(db, assessment_id)
     q_ids = [q.id for q in a.questions]
     has_answers = db.scalar(select(StudentAnswer.id).where(StudentAnswer.question_id.in_(q_ids)).limit(1))
@@ -25,7 +20,7 @@ def start_diagnosis(assessment_id: int, db: Session = Depends(get_db)):
         raise HTTPException(400, "Save student answers before running the analysis")
     try:
         return run_assessment_diagnosis(db, a)
-    except (AIUnavailableError, AnalysisFailedError) as exc:
+    except (AnalyzerUnavailableError, AnalysisFailedError) as exc:
         raise HTTPException(503, str(exc)) from exc
 
 

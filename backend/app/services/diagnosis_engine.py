@@ -1,18 +1,3 @@
-"""Diagnosis engine: every answer is analyzed by the LLM, error categories are created on the fly.
-
-Flow:
-1. Answers are grouped by question. For each question the LLM receives the question, its correct answer and
-   the students' answers (anonymous references only), in batches of LLM_BATCH_SIZE students.
-2. For each answer the LLM decides whether it is correct, assigns a status and classifies the error into a
-   category. The LLM creates a category the first time it sees a type of error; the categories created so far
-   are passed on to the following questions so the same category can be reused across questions.
-3. If the same category is seen in ≥2 different questions for the same student -> confirmed_pattern.
-4. The categories and diagnoses are written to the database.
-
-Answers left completely blank (no answer, no reasoning) are not sent to the LLM. If the LLM cannot analyze a
-batch, those answers are saved as "not analyzed" (status unknown, source "failed") so the teacher can re-run.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -24,10 +9,10 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..models import Assessment, Diagnosis, ErrorCategory, StudentAnswer
 from . import statuses as st
-from .ai_service import AIRequest, AIService, AnswerItem, LLMAnswerDiagnosis, LLMCategory, provider_issue
+from .contracts import AnswerItem, AnswerVerdict, NewCategory, QuestionAnalysisRequest
+from .engines import AnswerAnalyzer, get_answer_analyzer
 
 logger = logging.getLogger(__name__)
 
@@ -35,17 +20,19 @@ MIN_INDEPENDENT_EVIDENCE = 2
 _AGGREGATABLE = (st.LIKELY, st.FOLLOWUP)
 _CODE_RE = re.compile(r"^C(\d{1,3})$")
 
-SOURCE_LLM = "llm"
+BATCH_SIZE = 30
+
+SOURCE_ANALYZED = "analyzed"
 SOURCE_BLANK = "blank"
 SOURCE_FAILED = "failed"
 
 
-class AIUnavailableError(Exception):
-    """The LLM is not configured, so the analysis cannot run."""
+class AnalyzerUnavailableError(Exception):
+    pass
 
 
 class AnalysisFailedError(Exception):
-    """The LLM could not analyze any answer; previous results are kept."""
+    pass
 
 
 @dataclass
@@ -57,7 +44,7 @@ class AnalysisContext:
 
 @dataclass
 class DiagnosisInput:
-    student_ref: Any  # DB id or any key for tests
+    student_ref: Any
     question_ref: Any
     question_label: str
     question_text: str
@@ -80,14 +67,14 @@ class ItemDiagnosis:
     student_ref: Any
     question_ref: Any
     question_label: str
-    is_correct: bool | None  # None = could not be determined (not analyzed)
+    is_correct: bool | None  # None = not analyzed
     status: str
     misconception_code: str | None
     confidence: float | None
     evidence: str
     explanation: str
     recommendation: str
-    source: str = SOURCE_LLM
+    source: str = SOURCE_ANALYZED
     signals: list[str] = field(default_factory=list)
 
 
@@ -97,20 +84,13 @@ class DiagnosisResult:
     categories: list[Category]
 
 
-# ---------------------------------------------------------------------------
-# Categories
-# ---------------------------------------------------------------------------
 def _next_code(categories: dict[str, Category]) -> str:
     nums = [int(m.group(1)) for c in categories if (m := _CODE_RE.match(c))]
     return f"C{max(nums, default=0) + 1}"
 
 
-def _register_categories(new: list[LLMCategory], categories: dict[str, Category]) -> dict[str, str]:
-    """Adds the LLM's new categories; returns {code used by the LLM: stored code}.
-
-    A new category with the same name as an existing one is merged into it; a malformed or already used code
-    is renumbered so that codes stay unique within the assessment.
-    """
+def _register_categories(new: list[NewCategory], categories: dict[str, Category]) -> dict[str, str]:
+    """Returns {engine code: stored code}; same-name categories are merged, clashing codes renumbered."""
     mapping: dict[str, str] = {}
     by_name = {c.name.strip().lower(): c.code for c in categories.values()}
     for c in new:
@@ -139,9 +119,6 @@ def _register_categories(new: list[LLMCategory], categories: dict[str, Category]
     return mapping
 
 
-# ---------------------------------------------------------------------------
-# Per-answer results
-# ---------------------------------------------------------------------------
 def _blank_item(inp: DiagnosisInput) -> ItemDiagnosis:
     return ItemDiagnosis(
         inp.student_ref, inp.question_ref, inp.question_label,
@@ -157,15 +134,14 @@ def _failed_item(inp: DiagnosisInput) -> ItemDiagnosis:
     return ItemDiagnosis(
         inp.student_ref, inp.question_ref, inp.question_label,
         is_correct=None, status=st.UNKNOWN, misconception_code=None, confidence=None,
-        evidence="The AI could not analyze this answer in this run.",
+        evidence="This answer could not be analyzed in this run.",
         explanation="No interpretation is available yet.",
         recommendation="Run the analysis again to complete it.",
         source=SOURCE_FAILED, signals=["NOT_ANALYZED"],
     )
 
 
-def _llm_item(inp: DiagnosisInput, d: LLMAnswerDiagnosis, code: str | None) -> ItemDiagnosis:
-    """Turns the LLM's interpretation into a diagnosis, keeping the statuses consistent with each other."""
+def _analyzed_item(inp: DiagnosisInput, d: AnswerVerdict, code: str | None) -> ItemDiagnosis:
     status = d.status
     if d.is_correct and status == st.LIKELY:
         status = st.FOLLOWUP  # a correct answer is never a definite misconception, at most "correct by luck"
@@ -187,7 +163,7 @@ def _llm_item(inp: DiagnosisInput, d: LLMAnswerDiagnosis, code: str | None) -> I
         is_correct=d.is_correct, status=status, misconception_code=code, confidence=round(d.confidence, 2),
         evidence=d.evidence.strip(), explanation=d.explanation.strip(),
         recommendation=d.recommended_intervention.strip() or default_rec,
-        source=SOURCE_LLM, signals=signals,
+        source=SOURCE_ANALYZED, signals=signals,
     )
 
 
@@ -217,16 +193,17 @@ def aggregate_patterns(items: list[ItemDiagnosis]) -> None:
 
 def diagnose_items(
     inputs: list[DiagnosisInput],
-    ai: AIService,
+    analyzer: AnswerAnalyzer,
     context: AnalysisContext | None = None,
-    batch_size: int | None = None,
+    batch_size: int = BATCH_SIZE,
+    notes: list[str] | None = None,
 ) -> DiagnosisResult:
-    """Pure (DB-free) diagnosis function — the testable core."""
     context = context or AnalysisContext()
-    batch_size = max(1, batch_size or get_settings().llm_batch_size)
+    batch_size = max(1, batch_size)
+    notes = notes if notes is not None else []
     anon: dict[Any, str] = {}
     categories: dict[str, Category] = {}
-    result: dict[int, ItemDiagnosis] = {}  # index in `inputs` -> diagnosis (keeps the input order)
+    result: dict[int, ItemDiagnosis] = {}
 
     by_question: dict[Any, list[int]] = defaultdict(list)
     for i, inp in enumerate(inputs):
@@ -244,36 +221,42 @@ def diagnose_items(
             batch = to_analyze[start : start + batch_size]
             ref_to_index = {anon.setdefault(inputs[i].student_ref, f"A{len(anon) + 1:02d}"): i for i in batch}
             q = inputs[batch[0]]
-            out = ai.analyze(
-                AIRequest(
-                    question_id=q.question_label,
-                    question_text=q.question_text,
-                    correct_answer=q.correct_answer,
-                    concept=q.concept,
-                    subject=context.subject,
-                    topic=context.topic,
-                    grade=context.grade,
-                    existing_categories=[
-                        {"code": c.code, "name": c.name, "description": c.description} for c in categories.values()
-                    ],
-                    next_category_code=_next_code(categories),
-                    answers=[
-                        AnswerItem(ref, (inputs[i].answer or "").strip(), (inputs[i].reasoning or "").strip())
-                        for ref, i in ref_to_index.items()
-                    ],
-                )
+            request = QuestionAnalysisRequest(
+                question_id=q.question_label,
+                question_text=q.question_text,
+                correct_answer=q.correct_answer,
+                concept=q.concept,
+                subject=context.subject,
+                topic=context.topic,
+                grade=context.grade,
+                existing_categories=[
+                    {"code": c.code, "name": c.name, "description": c.description} for c in categories.values()
+                ],
+                next_category_code=_next_code(categories),
+                answers=[
+                    AnswerItem(ref, (inputs[i].answer or "").strip(), (inputs[i].reasoning or "").strip())
+                    for ref, i in ref_to_index.items()
+                ],
             )
+            try:
+                out = analyzer.analyze(request)
+            except Exception as exc:
+                logger.exception("Answer analysis failed (%s) for %s: %s", analyzer.name, q.question_label, exc)
+                note = f"Some answers to {q.question_label} could not be analyzed."
+                if note not in notes:
+                    notes.append(note)
+                out = None
             if out is not None:
                 mapping = _register_categories(out.new_categories, categories)
                 for d in out.diagnoses:
                     i = ref_to_index.get(d.student_id.strip())
                     if i is None or i in result:
-                        continue  # unknown or duplicate reference
+                        continue
                     code = d.category_code
                     code = mapping.get(code, code) if code else None
-                    result[i] = _llm_item(inputs[i], d, code if code in categories else None)
+                    result[i] = _analyzed_item(inputs[i], d, code if code in categories else None)
             for i in batch:
-                if i not in result:  # the call failed or the LLM skipped this student
+                if i not in result:
                     result[i] = _failed_item(inputs[i])
 
     items = [result[i] for i in range(len(inputs))]
@@ -282,13 +265,12 @@ def diagnose_items(
     return DiagnosisResult(items, [c for c in categories.values() if c.code in used])
 
 
-def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService | None = None) -> dict:
-    """Analyzes all answers of an assessment with the LLM and writes the categories and diagnoses to the database."""
-    ai = ai or AIService()
-    if not ai.enabled:
-        raise AIUnavailableError(
-            f"AI analysis is not available ({provider_issue() or 'LLM disabled'}). "
-            "Set LLM_PROVIDER=cloud, LLM_API_KEY and LLM_MODEL in backend/.env and restart the backend."
+def run_assessment_diagnosis(db: Session, assessment: Assessment, analyzer: AnswerAnalyzer | None = None) -> dict:
+    analyzer = analyzer or get_answer_analyzer()
+    if analyzer is None:
+        raise AnalyzerUnavailableError(
+            "Answer analysis is not set up yet — this part of Learning Radar is being rebuilt. "
+            "Your answers are saved and can be analyzed once it is ready."
         )
     questions = list(assessment.questions)
     q_by_id = {q.id: q for q in questions}
@@ -304,7 +286,7 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
         for s in students:
             student_answers = by_student.get(s.id)
             if not student_answers:
-                continue  # students with no answers are not analyzed
+                continue
             ans = student_answers.get(q.id)
             inputs.append(
                 DiagnosisInput(
@@ -324,18 +306,17 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
         topic=assessment.topic,
         grade=assessment.school_class.grade,
     )
-    res = diagnose_items(inputs, ai, context)
+    notes: list[str] = []
+    res = diagnose_items(inputs, analyzer, context, notes=notes)
     items = res.items
     failed = sum(1 for it in items if it.source == SOURCE_FAILED)
-    analyzed = sum(1 for it in items if it.source == SOURCE_LLM)
+    analyzed = sum(1 for it in items if it.source == SOURCE_ANALYZED)
     if analyzed == 0 and failed:
-        notes = " ".join(ai.stats.notes)
         raise AnalysisFailedError(
-            "The AI could not analyze any answer, so the previous results were kept. "
-            + (notes or "Check the backend logs, or try again in a few minutes.")
+            "No answer could be analyzed, so the previous results were kept. "
+            + (" ".join(notes) or "Check the backend logs, or try again.")
         )
 
-    # Write correctness back to the answers, replace old categories and diagnoses.
     for it in items:
         ans = by_student.get(it.student_ref, {}).get(it.question_ref)
         if ans is not None and it.is_correct is not None:
@@ -369,16 +350,9 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, ai: AIService 
         "assessment_id": assessment.id,
         "analyzed_students": len({it.student_ref for it in items}),
         "diagnoses_created": len(items),
-        "analysis_mode": "llm",
         "categories_created": len(res.categories),
+        "analyzed": analyzed,
         "not_analyzed": failed,
-        "llm_provider": ai.provider.name,
-        "llm_calls": ai.stats.calls,
-        "llm_successes": ai.stats.successes,
-        "llm_failures": ai.stats.failures,
-        "llm_cache_hits": ai.stats.cache_hits,
-        "llm_skipped": ai.stats.skipped,
-        "llm_used_for": analyzed,
-        "llm_unavailable": ai.stats.unavailable,
-        "llm_notes": ai.stats.notes,
+        "engine": analyzer.name,
+        "notes": notes,
     }

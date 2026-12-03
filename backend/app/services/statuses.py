@@ -1,5 +1,3 @@
-"""Diagnosis status values (PRD 4.3) and their order of evidence strength."""
-
 CONFIRMED = "confirmed_pattern"
 LIKELY = "likely_misconception"
 FOLLOWUP = "needs_followup"

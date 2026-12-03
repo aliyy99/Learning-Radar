@@ -1,11 +1,3 @@
-"""Grouping students by their learning needs in this assessment (PRD 4.6).
-
-There is one group per error category the LLM created for this assessment, plus a "more information needed"
-group (answers whose cause could not be determined or that could not be analyzed) and a "no clear error" group.
-A group is not a fixed trait of the student; it is ONLY the learning need in this assessment.
-A student can appear in more than one group.
-"""
-
 from collections import defaultdict
 from typing import Any, Iterable
 
@@ -17,7 +9,6 @@ NO_ISSUE_KEY = "no_issue"
 
 
 def strongest_status_by_code(diagnoses: Iterable[dict]) -> dict[Any, dict[str, str]]:
-    """{student_id: {code: strongest status}} — excluding no_issue rows and rows without a category."""
     out: dict[Any, dict[str, str]] = defaultdict(dict)
     for d in diagnoses:
         code = d.get("misconception_code")
@@ -30,7 +21,6 @@ def strongest_status_by_code(diagnoses: Iterable[dict]) -> dict[Any, dict[str, s
 
 
 def students_needing_info(diagnoses: Iterable[dict]) -> dict[Any, str]:
-    """{student_id: strongest status} for answers that show a problem but have no category (cause unclear)."""
     out: dict[Any, str] = {}
     for d in diagnoses:
         if d.get("misconception_code") or d["status"] == st.NO_ISSUE:
@@ -42,8 +32,6 @@ def students_needing_info(diagnoses: Iterable[dict]) -> dict[Any, str]:
 
 
 def build_groups(students: list[dict], diagnoses: list[dict], categories: list[dict]) -> list[dict]:
-    """students: [{id, name, student_code}], diagnoses: [{student_id, misconception_code, status}],
-    categories: [{code, name}] — the categories of this assessment."""
     analyzed_ids = {d["student_id"] for d in diagnoses}
     strongest = strongest_status_by_code(diagnoses)
     unclear = students_needing_info(diagnoses)

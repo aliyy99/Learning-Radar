@@ -1,5 +1,3 @@
-"""API request/response schemas (Pydantic v2)."""
-
 from datetime import datetime
 from typing import Annotated
 
@@ -10,7 +8,6 @@ class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# --- Class / student ---
 class ClassCreate(BaseModel):
     name: str = Field(min_length=1, max_length=50)
     grade: int = Field(ge=1, le=12)
@@ -47,10 +44,7 @@ class StudentOut(ORM):
     student_code: str
 
 
-# --- Assessment ---
 class QuestionIn(BaseModel):
-    """A question of the assessment, read by the AI from the teacher's worksheet (photo, PDF, Word, ...)."""
-
     question_text: str = Field(min_length=1, max_length=2000)
     correct_answer: str = Field(min_length=1, max_length=200)
     concept: str = Field(default="", max_length=200)
@@ -85,7 +79,6 @@ class AssessmentOut(ORM):
     diagnosis_count: int = 0
 
 
-# --- Answers ---
 class AnswerIn(BaseModel):
     student_id: int
     question_id: int
@@ -113,7 +106,6 @@ class BulkAnswersOut(BaseModel):
     removed: int
 
 
-# --- Diagnosis ---
 class DiagnosisOut(ORM):
     id: int
     student_id: int
@@ -137,14 +129,11 @@ class DiagnosisOut(ORM):
     created_at: datetime
 
 
-# --- Document import (reading worksheets with AI) ---
-# Files are sent as base64 strings (a data: URL prefix is accepted); 25 MB of file ≈ 34 MB of base64.
+# base64: 25 MB of file ≈ 34 MB of text
 FileData = Annotated[str, Field(min_length=1, max_length=36_000_000)]
 
 
 class UploadedFile(BaseModel):
-    """Any document: photo, scan, PDF, Word, ... The type is detected on the server from the content."""
-
     name: str = Field(default="", max_length=255)
     data: FileData
 
@@ -160,7 +149,6 @@ class DocumentQuestionOut(BaseModel):
     question_text: str
     correct_answer: str
     concept: str
-    # on_page = read from the document; solved = worked out by AI (check it); unknown = fill it in
     answer_source: str
 
 
@@ -172,7 +160,7 @@ class QuestionDocumentOut(BaseModel):
 
 class AnswerDocumentIn(BaseModel):
     files: list[UploadedFile] = Field(min_length=1, max_length=10)
-    # Whose paper this is. If omitted, the name/number written on the paper is matched to the class roster.
+    # None: matched from the name/number on the paper
     student_id: int | None = None
 
 
@@ -185,7 +173,6 @@ class DocumentAnswerOut(BaseModel):
 
 class AnswerDocumentOut(BaseModel):
     assessment_id: int
-    # None when the student was not given and could not be recognized from the paper — the teacher picks one.
     student_id: int | None
     student_detected: bool = False
     name_on_paper: str = ""

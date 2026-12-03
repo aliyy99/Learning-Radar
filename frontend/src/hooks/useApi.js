@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 
-/** Simple data-fetching hook: { data, error, loading, reload } */
 export function useApi(fn, deps = []) {
   const [state, setState] = useState({ data: null, error: null, loading: true })
 

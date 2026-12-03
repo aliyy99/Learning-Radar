@@ -199,7 +199,7 @@ export default function DiagnosisDashboardPage() {
               Edit answers
             </ButtonLink>
             <Button variant="secondary" onClick={run} disabled={running}>
-              {running ? 'AI is analyzing… (may take a few minutes)' : d.has_results ? '↻ Re-run analysis' : 'Start Analysis'}
+              {running ? 'Analyzing…' : d.has_results ? '↻ Re-run analysis' : 'Start Analysis'}
             </Button>
             {d.has_results && <ButtonLink to={`/assessments/${assessmentId}/recommendations`}>Teaching recommendations →</ButtonLink>}
           </>
@@ -210,10 +210,8 @@ export default function DiagnosisDashboardPage() {
         {runInfo && (
           <div className="text-xs text-slate-500">
             <p>
-              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses · AI analyzed {runInfo.llm_used_for}{' '}
-              answers and created{' '}
-              {runInfo.categories_created} error categor{runInfo.categories_created === 1 ? 'y' : 'ies'} · {runInfo.llm_calls} calls,{' '}
-              {runInfo.llm_failures} failed, {runInfo.llm_cache_hits} from cache
+              Last run: {runInfo.analyzed_students} students, {runInfo.diagnoses_created} diagnoses · {runInfo.analyzed} answers analyzed,{' '}
+              {runInfo.categories_created} error categor{runInfo.categories_created === 1 ? 'y' : 'ies'} found
             </p>
             {runInfo.not_analyzed > 0 && (
               <p className="text-amber-700">
@@ -221,7 +219,7 @@ export default function DiagnosisDashboardPage() {
                 complete them.
               </p>
             )}
-            {runInfo.llm_notes?.map((n) => (
+            {runInfo.notes?.map((n) => (
               <p key={n} className="text-amber-700">⚠ {n}</p>
             ))}
           </div>

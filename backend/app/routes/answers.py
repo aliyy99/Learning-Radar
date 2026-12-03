@@ -12,10 +12,6 @@ router = APIRouter(prefix="/api/answers", tags=["answers"])
 
 @router.post("/bulk", response_model=BulkAnswersOut)
 def save_bulk(payload: BulkAnswersIn, db: Session = Depends(get_db)):
-    """Saves answers in bulk (updates existing ones). Records with an empty answer and reasoning are deleted.
-
-    Correctness is decided by the AI during the analysis; a changed answer is marked not correct until then.
-    """
     a = get_assessment_or_404(db, payload.assessment_id)
     q_by_id = {q.id: q for q in a.questions}
     student_ids = {s.id for s in a.school_class.students}
@@ -48,7 +44,7 @@ def save_bulk(payload: BulkAnswersIn, db: Session = Depends(get_db)):
             db.add(row)
             existing[key] = row
         elif row.answer != answer:
-            row.is_correct = False  # the previous AI verdict no longer applies
+            row.is_correct = False  # the previous verdict no longer applies
         row.answer, row.reasoning = answer, reasoning
         saved += 1
     db.commit()

@@ -91,7 +91,7 @@ function CreateClassForm({ onCreated }) {
             const next = autoSlashClassName(name, e.target.value)
             setName(next)
             const g = gradeFromClassName(next)
-            if (g) setGrade(g) // the grade follows the number written in the class name
+            if (g) setGrade(g)
           }}
           placeholder="e.g. 7/B"
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -117,7 +117,7 @@ export default function DashboardPage() {
   const assessments = useApi(() => api.listAssessments(), [])
   const health = useApi(() => api.health(), [])
   const latestAnalyzed = assessments.data?.find((a) => a.diagnosis_count > 0)
-  const llm = health.data?.llm
+  const notReady = Object.values(health.data?.engines ?? {}).filter((e) => !e.ready)
 
   return (
     <>
@@ -129,15 +129,10 @@ export default function DashboardPage() {
       />
       <div className="mb-4 space-y-2">
         <ErrorBox error={health.error} />
-        {llm && llm.enabled && (
-          <p className="text-xs text-slate-500">
-            ✦ AI layer enabled. Every answer is analyzed by AI, which also creates the error categories from your students' answers.
-          </p>
-        )}
-        {llm && !llm.enabled && (
+        {notReady.length > 0 && (
           <p className="text-xs text-amber-700">
-            ⚠ The AI (LLM) is not configured, so analyses cannot run. Set LLM_PROVIDER, LLM_API_KEY and LLM_MODEL in backend/.env.
-            {llm.issue && <span className="text-amber-700"> ({llm.issue})</span>}
+            ⚠ Being rebuilt, not available yet: {notReady.map((e) => e.label.toLowerCase()).join(' · ')}. Classes, students and saved
+            results work as usual.
           </p>
         )}
       </div>

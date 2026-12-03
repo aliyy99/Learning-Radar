@@ -1,17 +1,3 @@
-"""Turning uploaded documents into something a model can read: text and page images.
-
-The teacher can upload any common file, not only a photo:
-- images (JPEG, PNG, WEBP, HEIC, GIF, BMP, TIFF)            -> page images
-- PDF (typed or scanned)                                    -> text of every page + page images
-- Word / PowerPoint / Excel (.docx .pptx .xlsx)             -> text (Word equations as a/b, x^2 ...) + embedded pictures
-- OpenDocument (.odt .odp .ods)                             -> text + embedded pictures
-- old Office files (.doc .xls .ppt) and RTF                 -> converted to PDF with LibreOffice if it is installed
-- plain text, Markdown, CSV, HTML                           -> text
-
-Everything is done locally with pypdfium2 / Pillow / the standard library; nothing here calls an AI service.
-The file type is detected from the content, not from the name the browser sent.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -28,14 +14,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from .ai_service import ImageInput
-
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ImageInput:
+    mime_type: str
+    data: bytes
 
 MAX_FILES = 10
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
-# What is sent to the model: the LLM API accepts at most ~20 MB of inline data per request
 MAX_IMAGES = 10
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_IMAGES_TOTAL = 18 * 1024 * 1024
@@ -47,8 +36,6 @@ _ZIP_MEMBER_MAX = 60 * 1024 * 1024
 
 
 class DocumentError(Exception):
-    """A user-facing error with the HTTP status the route should return."""
-
     def __init__(self, message: str, status_code: int = 400):
         super().__init__(message)
         self.message = message
@@ -63,7 +50,7 @@ class UploadedDocument:
 
 @dataclass
 class DocumentContent:
-    texts: list[str] = field(default_factory=list)  # one entry per document that had text
+    texts: list[str] = field(default_factory=list)
     images: list[ImageInput] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -72,11 +59,7 @@ class DocumentContent:
         return not self.images and not any(t.strip() for t in self.texts)
 
 
-# ---------------------------------------------------------------------------
-# Decoding the upload
-# ---------------------------------------------------------------------------
 def decode_uploads(files: list[tuple[str, str]]) -> list[UploadedDocument]:
-    """(file name, base64 or data: URL) pairs -> raw documents. Raises DocumentError for bad input."""
     if not files:
         raise DocumentError("Add at least one document")
     if len(files) > MAX_FILES:
@@ -100,11 +83,8 @@ def decode_uploads(files: list[tuple[str, str]]) -> list[UploadedDocument]:
     return docs
 
 
-# ---------------------------------------------------------------------------
-# Images
-# ---------------------------------------------------------------------------
 _HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"heif"}
-_MODEL_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
+_ENGINE_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
 
 
 def sniff_image_type(data: bytes) -> str | None:
@@ -127,7 +107,6 @@ def sniff_image_type(data: bytes) -> str | None:
 
 
 def _encode_pil(img) -> ImageInput:
-    """A Pillow image -> JPEG small enough for the model (long side ≤ IMAGE_LONG_SIDE)."""
     from PIL import Image
 
     if img.mode in ("RGBA", "LA", "P"):
@@ -143,27 +122,23 @@ def _encode_pil(img) -> ImageInput:
     return ImageInput("image/jpeg", buf.getvalue())
 
 
-def to_model_image(data: bytes) -> ImageInput | None:
-    """Any supported image -> an image the model accepts. None if it cannot be read."""
+def to_engine_image(data: bytes) -> ImageInput | None:
     mime = sniff_image_type(data)
     if mime is None:
         return None
-    if mime in _MODEL_IMAGE_TYPES and len(data) <= MAX_IMAGE_BYTES:
+    if mime in _ENGINE_IMAGE_TYPES and len(data) <= MAX_IMAGE_BYTES:
         return ImageInput(mime, data)
     try:
         from PIL import Image, ImageOps
 
         with Image.open(io.BytesIO(data)) as img:
-            img.seek(0)  # first frame of a GIF / multi-page TIFF
+            img.seek(0)
             return _encode_pil(ImageOps.exif_transpose(img))
-    except Exception as exc:  # HEIC without a plugin, corrupt file, ...
+    except Exception as exc:
         logger.info("Image could not be converted (%s): %s", mime, exc)
-        return ImageInput(mime, data) if mime in _MODEL_IMAGE_TYPES else None
+        return ImageInput(mime, data) if mime in _ENGINE_IMAGE_TYPES else None
 
 
-# ---------------------------------------------------------------------------
-# PDF
-# ---------------------------------------------------------------------------
 def _read_pdf(data: bytes, out: DocumentContent, label: str) -> str:
     import pypdfium2 as pdfium
 
@@ -185,7 +160,7 @@ def _read_pdf(data: bytes, out: DocumentContent, label: str) -> str:
                 textpage.close()
                 if text:
                     pages.append(f"[Page {i + 1}]\n{text}")
-                # The page image keeps what text extraction loses: fractions, figures, handwriting, scans
+                # rendered too: text extraction loses fractions, figures and scans
                 if len(out.images) < MAX_IMAGES:
                     width, height = page.get_size()
                     scale = min(2.5, IMAGE_LONG_SIDE / max(width, height, 1))
@@ -201,9 +176,6 @@ def _read_pdf(data: bytes, out: DocumentContent, label: str) -> str:
         pdf.close()
 
 
-# ---------------------------------------------------------------------------
-# Office Open XML (docx / pptx / xlsx) and OpenDocument (odt / odp / ods)
-# ---------------------------------------------------------------------------
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -228,7 +200,6 @@ def _wrap(s: str) -> str:
 
 
 def _math(el: ET.Element) -> str:
-    """Word equation (OMML) -> plain text: fractions as a/b, powers as x^2, roots as sqrt(x)."""
     tag = el.tag
 
     def part(name: str) -> str:
@@ -263,7 +234,7 @@ def _math(el: ET.Element) -> str:
         sym = node.get(_M + "val", "∫") if node is not None else "∫"
         sub, sup = part("sub"), part("sup")
         return f"{sym}{'_' + _wrap(sub) if sub else ''}{'^' + _wrap(sup) if sup else ''} {part('e')}"
-    if tag.endswith("Pr"):  # formatting properties hold no text
+    if tag.endswith("Pr"):
         return ""
     return "".join(_math(c) for c in el)
 
@@ -298,7 +269,7 @@ def _docx_text(z: zipfile.ZipFile) -> str:
                     cells = [" ".join(_word_runs(p).strip() for p in tc.iter(_W + "p")).strip() for tc in row.iter(_W + "tc")]
                     lines.append(" | ".join(cells))
             else:
-                walk(child)  # content controls (w:sdt) and similar wrappers
+                walk(child)
 
     walk(body)
     return "\n".join(lines)
@@ -368,7 +339,7 @@ def _embedded_images(z: zipfile.ZipFile, prefixes: tuple[str, ...], out: Documen
         info = z.getinfo(name)
         if info.file_size < MIN_EMBEDDED_IMAGE_BYTES or info.file_size > _ZIP_MEMBER_MAX:
             continue
-        img = to_model_image(z.read(name))
+        img = to_engine_image(z.read(name))
         if img is not None:
             out.images.append(img)
 
@@ -399,9 +370,6 @@ def _read_zip(data: bytes, out: DocumentContent, label: str) -> str:
         return text
 
 
-# ---------------------------------------------------------------------------
-# Old Office formats / RTF via LibreOffice (optional)
-# ---------------------------------------------------------------------------
 def _soffice() -> str | None:
     found = shutil.which("soffice") or shutil.which("libreoffice")
     if found:
@@ -434,7 +402,6 @@ def _convert_to_pdf(data: bytes, suffix: str) -> bytes | None:
 
 
 def _rtf_to_text(raw: str) -> str:
-    """A rough RTF -> text fallback when LibreOffice is not available."""
     text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]).decode("cp1254", "replace"), raw)
     text = re.sub(r"\\u(-?\d+)\??", lambda m: chr(int(m.group(1)) % 65536), text)
     text = re.sub(r"\\(par|line)\b ?", "\n", text)
@@ -444,9 +411,6 @@ def _rtf_to_text(raw: str) -> str:
     return re.sub(r"[{}]", "", text).strip()
 
 
-# ---------------------------------------------------------------------------
-# Plain text
-# ---------------------------------------------------------------------------
 def _decode_text(data: bytes) -> str | None:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         candidates = ("utf-16",)
@@ -470,9 +434,6 @@ def _html_to_text(raw: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", raw))
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 SUPPORTED_TYPES = "images, PDF, Word, PowerPoint, Excel, OpenDocument, RTF or text files"
 
 
@@ -484,7 +445,7 @@ def _read_one(doc: UploadedDocument, out: DocumentContent) -> str:
         if len(out.images) >= MAX_IMAGES:
             out.notes.append(f"“{label}” was skipped: at most {MAX_IMAGES} pages/pictures can be read at once.")
             return ""
-        img = to_model_image(data)
+        img = to_engine_image(data)
         if img is None:
             raise DocumentError(f"“{label}” is an image format that could not be read. Save it as JPEG or PNG.", 415)
         out.images.append(img)
@@ -512,7 +473,6 @@ def _read_one(doc: UploadedDocument, out: DocumentContent) -> str:
 
 
 def read_documents(docs: list[UploadedDocument]) -> DocumentContent:
-    """Extracts text and page images from all uploaded documents (in the order given)."""
     out = DocumentContent()
     for doc in docs:
         text = re.sub(r"\n{3,}", "\n\n", _read_one(doc, out)).strip()

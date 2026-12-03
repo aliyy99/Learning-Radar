@@ -1,5 +1,3 @@
-"""Database tables (PRD Section 8)."""
-
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -112,9 +110,8 @@ class Diagnosis(Base):
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(30))
     recommendation: Mapped[str] = mapped_column(Text, default="")
-    # "llm" = analyzed by the LLM, "blank" = answer left blank (nothing to analyze),
-    # "failed" = the LLM could not analyze it in this run
-    source: Mapped[str] = mapped_column(String(10), default="llm")
+    # analyzed | blank | failed | llm (results of the removed cloud LLM)
+    source: Mapped[str] = mapped_column(String(10), default="analyzed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     student: Mapped[Student] = relationship(back_populates="diagnoses")
@@ -122,8 +119,6 @@ class Diagnosis(Base):
 
 
 class ErrorCategory(Base):
-    """An error category created by the LLM while analyzing one assessment (e.g. C1 "Adds denominators")."""
-
     __tablename__ = "error_categories"
     __table_args__ = (UniqueConstraint("assessment_id", "code"),)
 
@@ -132,7 +127,7 @@ class ErrorCategory(Base):
     code: Mapped[str] = mapped_column(String(10))
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
-    # Teaching activity: {title, method, duration_minutes, materials[], steps[], followup_questions[]}
+    # {title, method, duration_minutes, materials[], steps[], followup_questions[]}
     activity: Mapped[dict] = mapped_column(JSON, default=dict)
 
     assessment: Mapped[Assessment] = relationship(back_populates="categories")

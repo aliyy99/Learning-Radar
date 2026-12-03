@@ -34,7 +34,6 @@ function ViewToggle({ table, setTable }) {
   )
 }
 
-/** Misconception distribution: number of students, horizontal bars stacked by evidence strength. */
 export function MisconceptionChart({ distribution, unclear = 0 }) {
   const [table, setTable] = useState(false)
   const data = distribution.filter((d) => d.total > 0).map((d) => ({ ...d, label: `${d.code} · ${d.name}` }))
@@ -130,7 +129,6 @@ export function MisconceptionChart({ distribution, unclear = 0 }) {
   )
 }
 
-/** Correct-answer rate per question/concept (single-series column chart). */
 export function QuestionMapChart({ stats }) {
   const [table, setTable] = useState(false)
   const data = stats.map((q) => ({ ...q, rate: q.success_rate === null ? 0 : Math.round(q.success_rate * 100) }))

@@ -1,5 +1,3 @@
-// All automated checks:  npm test  (in the project root)
-// Frontend production build (vite build)
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

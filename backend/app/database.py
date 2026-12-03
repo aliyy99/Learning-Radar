@@ -1,5 +1,3 @@
-"""SQLAlchemy engine, session factory and FastAPI dependency."""
-
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine, event, inspect, text
@@ -39,22 +37,19 @@ def get_db() -> Iterator[Session]:
 
 
 def init_db() -> None:
-    from . import models  # noqa: F401 — so the tables register with Base
+    from . import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     _migrate()
 
 
 def _migrate() -> None:
-    """Small in-place upgrades for databases created by older versions (keeps existing data)."""
     insp = inspect(engine)
     if "questions" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("questions")}
-        # The fixed, rule-engine error codes per question were removed (categories are now created by the LLM).
         if "target_misconception_codes" in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE questions DROP COLUMN target_misconception_codes"))
-        # Column of an older version that is no longer used.
         if "bank_key" in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE questions DROP COLUMN bank_key"))

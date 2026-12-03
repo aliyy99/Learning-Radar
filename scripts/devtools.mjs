@@ -1,12 +1,8 @@
-// Development environment helpers: port check, finding the process holding a port, killing a process tree.
-// No external dependencies (Node.js built-in modules only).
-
 import { execFileSync, spawnSync } from 'node:child_process'
 import net from 'node:net'
 
 export const IS_WIN = process.platform === 'win32'
 
-/** Is a server listening on the port? (tries IPv4 and IPv6 localhost) */
 export function isPortInUse(port, timeoutMs = 400) {
   const tryHost = (host) =>
     new Promise((resolve) => {
@@ -22,11 +18,7 @@ export function isPortInUse(port, timeoutMs = 400) {
   return Promise.all([tryHost('127.0.0.1'), tryHost('::1')]).then(([a, b]) => a || b)
 }
 
-/**
- * PID listening on the port on Windows. Because netstat's state column is localized to the system language
- * ("LISTENING" is spelled differently on non-English Windows), the language-independent Get-NetTCPConnection is
- * tried first; otherwise netstat rows whose remote address is "0.0.0.0:0" / "[::]:0" (listening) are searched.
- */
+// netstat's state column is localized ("LISTENING" differs by language), so Get-NetTCPConnection is tried first.
 function windowsListeningPid(port) {
   try {
     const out = execFileSync(
@@ -39,9 +31,7 @@ function windowsListeningPid(port) {
       { encoding: 'utf8' },
     ).trim()
     if (/^\d+$/.test(out) && out !== '0') return Number(out)
-  } catch {
-    /* fall back to netstat if PowerShell is unavailable */
-  }
+  } catch {}
   const out = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8' })
   for (const line of out.split(/\r?\n/)) {
     const cols = line.trim().split(/\s+/)
@@ -55,7 +45,6 @@ function windowsListeningPid(port) {
   return null
 }
 
-/** PID and command line of the process listening on the port (null if not found). */
 export function findPortOwner(port) {
   try {
     if (IS_WIN) {
@@ -68,9 +57,7 @@ export function findPortOwner(port) {
           ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
           { encoding: 'utf8' },
         ).trim()
-      } catch {
-        /* could not get the command line */
-      }
+      } catch {}
       return { pid, command }
     }
     const pid = execFileSync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split('\n')[0]
@@ -86,7 +73,6 @@ export function killCommandHint(pid) {
   return IS_WIN ? `Stop-Process -Id ${pid}   (PowerShell)  or  taskkill /PID ${pid} /T /F` : `kill ${pid}`
 }
 
-/** Kills a process together with all its child processes (so no orphaned node/python is left on Windows). */
 export function killTree(child) {
   if (!child || child.exitCode !== null || child.killed) return
   if (IS_WIN) {
@@ -100,7 +86,6 @@ export function killTree(child) {
   }
 }
 
-/** Produces a descriptive message if the port is busy; null if free. */
 export async function describeBusyPort(port, label) {
   if (!(await isPortInUse(port))) return null
   const owner = findPortOwner(port)
@@ -124,9 +109,7 @@ export async function waitForHttp(url, { timeoutMs = 30000, intervalMs = 400 } =
     try {
       const res = await fetch(url)
       if (res.ok) return await res.json().catch(() => ({}))
-    } catch {
-      /* not ready yet */
-    }
+    } catch {}
     await new Promise((r) => setTimeout(r, intervalMs))
   }
   return null

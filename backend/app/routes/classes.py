@@ -38,7 +38,6 @@ def create_class(payload: ClassCreate, db: Session = Depends(get_db)):
 
 @router.patch("/{class_id}", response_model=ClassOut)
 def update_class(class_id: int, payload: ClassUpdate, db: Session = Depends(get_db)):
-    """Changes the class name and/or grade (only the fields that are sent)."""
     c = _get_or_404(db, class_id)
     if payload.name is not None:
         if not payload.name.strip():
@@ -53,7 +52,6 @@ def update_class(class_id: int, payload: ClassUpdate, db: Session = Depends(get_
 
 @router.delete("/{class_id}", status_code=204)
 def delete_class(class_id: int, db: Session = Depends(get_db)):
-    """Deletes the class together with its students, assessments, questions, answers, analyses and categories."""
     db.delete(_get_or_404(db, class_id))
     db.commit()
     return Response(status_code=204)

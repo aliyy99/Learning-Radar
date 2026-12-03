@@ -1,5 +1,3 @@
-"""Learning Radar — FastAPI application."""
-
 import logging
 from contextlib import asynccontextmanager
 
@@ -10,7 +8,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .database import init_db
 from .routes import answers, assessments, classes, dashboard, diagnosis, document_import, students
-from .services.ai_service import ai_status
+from .services.engines import engine_status
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("learning_radar")
@@ -47,6 +45,4 @@ for r in (
 
 @app.get("/api/health")
 def health():
-    # Only whether AI is available — the configured model names are not exposed.
-    status = ai_status()
-    return {"status": "ok", "llm": {k: status[k] for k in ("provider", "enabled", "issue")}}
+    return {"status": "ok", "engines": engine_status()}

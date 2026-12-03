@@ -1,4 +1,3 @@
-// Diagnosis statuses — wording that describes evidence strength without labeling the student.
 export const STATUS = {
   confirmed_pattern: {
     label: 'Recurring pattern',
@@ -70,19 +69,16 @@ export function formatDate(iso) {
 }
 
 export const SOURCE_LABEL = {
-  llm: 'AI',
+  analyzed: 'Automatic',
+  llm: 'AI (earlier analysis)',
   blank: 'Blank answer',
   failed: 'Not analyzed',
 }
 
-/**
- * Class names are written as "<grade>/<section>", e.g. 7/B. The "/" is added automatically while typing:
- * "7" -> "7/", "7b" -> "7/B". "1" waits for the next key, since it may become 10, 11 or 12.
- * Deleting is never undone, so the teacher can still erase the "/".
- */
+// "1" waits for a second digit (10–12). Deletions are never re-filled, so the "/" can be erased.
 export function autoSlashClassName(prev, next) {
-  if (next.length <= prev.length) return next // the user is deleting
-  next = next.replace(/^(\d{1,2})\/[\s/]+/, '$1/') // a "/" or space typed out of habit after the automatic one
+  if (next.length <= prev.length) return next
+  next = next.replace(/^(\d{1,2})\/[\s/]+/, '$1/') // a "/" or space typed after the automatic one
   const withSection = next.match(/^(\d{1,2})\s*([A-Za-zÇĞİÖŞÜçğıöşü].*)$/)
   if (withSection) {
     const [, num, rest] = withSection
@@ -97,7 +93,6 @@ export function autoSlashClassName(prev, next) {
   return next
 }
 
-/** The grade at the start of a class name ("7/B" -> 7), or null. */
 export function gradeFromClassName(name) {
   const m = name.match(/^(\d{1,2})\//)
   const n = m ? Number(m[1]) : NaN

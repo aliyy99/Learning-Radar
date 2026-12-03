@@ -37,7 +37,6 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
 
 @router.patch("/{student_id}", response_model=StudentOut)
 def update_student(student_id: int, payload: StudentUpdate, db: Session = Depends(get_db)):
-    """Changes the student's name and/or code (only the fields that are sent)."""
     s = _get_or_404(db, student_id)
     if any(v is not None and not v.strip() for v in (payload.name, payload.student_code)):
         raise HTTPException(400, "The name and the student code cannot be empty")
@@ -54,7 +53,6 @@ def update_student(student_id: int, payload: StudentUpdate, db: Session = Depend
 
 @router.delete("/{student_id}", status_code=204)
 def delete_student(student_id: int, db: Session = Depends(get_db)):
-    """Deletes the student together with all their answers and analysis results."""
     db.delete(_get_or_404(db, student_id))
     db.commit()
     return Response(status_code=204)

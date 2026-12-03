@@ -1,14 +1,6 @@
-"""Actionable teaching activities per error category (PRD Screen 6).
-
-The activity for each category is written by the LLM when it creates the category during the analysis.
-"""
-
-
 def build_recommendations(
     student_counts: dict[str, dict[str, int]], categories: list[dict], class_name: str
 ) -> list[dict]:
-    """student_counts: {code: {"confirmed": n, "likely": n, "followup": n, "total": n}}
-    categories: [{code, name, description, activity: {title, method, duration_minutes, materials, steps, followup_questions}}]"""
     by_code = {c["code"]: c for c in categories}
     out = []
     for code, counts in sorted(student_counts.items(), key=lambda kv: -kv[1].get("total", 0)):

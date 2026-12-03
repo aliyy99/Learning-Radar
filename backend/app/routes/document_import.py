@@ -1,7 +1,3 @@
-"""Adding questions and student answers from uploaded documents (photos, PDF, Word, ...; read by the AI).
-Nothing is saved here: the drafts go back to the teacher for review and are saved with the normal assessment /
-answer endpoints."""
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -26,7 +22,6 @@ def _read(files: list[UploadedFile]) -> DocumentContent:
 
 @router.post("/document-import/questions", response_model=QuestionDocumentOut, max_body_size=_BODY_LIMIT)
 def questions_from_document(payload: QuestionDocumentIn):
-    """Reads the questions (and the correct answers, if written in the document) from the teacher's worksheet."""
     try:
         content = _read(payload.files)
         out, model = document_import.extract_questions(
@@ -44,7 +39,6 @@ def questions_from_document(payload: QuestionDocumentIn):
     "/assessments/{assessment_id}/document-answers", response_model=AnswerDocumentOut, max_body_size=_BODY_LIMIT
 )
 def answers_from_document(assessment_id: int, payload: AnswerDocumentIn, db: Session = Depends(get_db)):
-    """Reads one student's answers and working steps from their paper (does not save)."""
     a = get_assessment_or_404(db, assessment_id)
     students = list(a.school_class.students)
     chosen = None

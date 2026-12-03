@@ -1,15 +1,9 @@
-// Prepares documents for upload. Any file type is accepted (photo, scan, PDF, Word, PowerPoint, Excel, text, ...);
-// the server detects the type from the content and tells the teacher if it cannot read a file.
-// Phone photos are scaled down (long side ≤ MAX_SIDE, JPEG) so they upload fast while text stays readable.
-// Other files are sent as they are.
-
 export const MAX_FILES = 10
 const MAX_SIDE = 2200
 const QUALITY = 0.85
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024
-// Formats the browser can draw and that are worth shrinking
 const SHRINKABLE = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/gif']
 
 function readAsDataUrl(blob) {
@@ -25,7 +19,6 @@ async function shrink(file) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
   try {
     const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-    // Small images that are already JPEG are sent unchanged
     if (scale === 1 && file.type === 'image/jpeg' && file.size <= MAX_PHOTO_BYTES) return readAsDataUrl(file)
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(bitmap.width * scale)
@@ -40,7 +33,6 @@ async function shrink(file) {
   }
 }
 
-/** Files from an <input type="file"> -> [{ name, data }] ready for the API. Throws an Error with a readable message. */
 export async function prepareDocuments(fileList) {
   const files = [...(fileList ?? [])]
   if (!files.length) throw new Error('Choose at least one file.')
@@ -53,7 +45,7 @@ export async function prepareDocuments(fileList) {
       try {
         data = await shrink(file)
       } catch {
-        data = null // the browser could not draw it; send the original
+        data = null
       }
     }
     if (data === null) {

@@ -1,274 +1,55 @@
-"""Reading worksheets from uploaded documents (photos, scans, PDF, Word, ...) with an LLM.
-
-Two jobs, so the teacher does not have to type:
-- extract_questions: the teacher's own worksheet / answer key -> draft questions
-  (question text, correct answer, concept). If the answer is not in the document the model solves it and marks it
-  as "solved" so the teacher checks it.
-- extract_student_answers: ONE student's paper -> for each question of the assessment, the final answer
-  and the working steps / explanation, transcribed (not corrected) so the diagnosis can use the reasoning.
-
-The files are first turned into text and page images locally (see documents.py); only that content goes to the
-model. Nothing is saved here: the results go back to the teacher as drafts to review, then go through the normal
-assessment / answer endpoints.
-
-Privacy: a student's paper may show the student's name. The name read from the paper is only used to pick the
-matching student from the class roster on the server; the roster itself and the file names are never sent to the LLM.
-"""
-
 from __future__ import annotations
 
-import json
 import logging
 import re
-import time
 import unicodedata
-from dataclasses import dataclass
-from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
-
-from ..config import get_settings
-from .ai_service import LLMRateLimited, LLMUnavailable, extract_json_object, get_provider, provider_issue
+from .contracts import QuestionsOutput, StudentPaperOutput
 from .documents import DocumentContent, DocumentError
+from .engines import JOB_LABELS, get_answer_reader, get_question_reader
 
 logger = logging.getLogger(__name__)
 
-# Field limits of the endpoints the drafts will be sent to (schemas.QuestionIn / AnswerIn)
-_QUESTION_TEXT_MAX, _CORRECT_ANSWER_MAX, _CONCEPT_MAX = 2000, 200, 200
-_ANSWER_MAX, _REASONING_MAX = 500, 2000
 
-
-# ---------------------------------------------------------------------------
-# LLM output contracts
-# ---------------------------------------------------------------------------
-def _clip(limit: int):
-    def clip(v):
-        return "" if v is None else str(v).strip()[:limit]
-
-    return clip
-
-
-class ExtractedQuestion(BaseModel):
-    question_text: str = Field(min_length=1)
-    correct_answer: str = ""
-    # on_page = written in the document (answer key), solved = worked out by the AI (teacher must check),
-    # unknown = could not be determined (teacher must fill it in)
-    answer_source: Literal["on_page", "solved", "unknown"] = "unknown"
-    concept: str = ""
-
-    _text = field_validator("question_text", mode="before")(_clip(_QUESTION_TEXT_MAX))
-    _answer = field_validator("correct_answer", mode="before")(_clip(_CORRECT_ANSWER_MAX))
-    _concept = field_validator("concept", mode="before")(_clip(_CONCEPT_MAX))
-
-    @field_validator("answer_source", mode="before")
-    @classmethod
-    def _source(cls, v):
-        v = str(v or "").strip().lower()
-        return v if v in ("on_page", "solved", "unknown") else "unknown"
-
-    def model_post_init(self, __context) -> None:
-        if not self.correct_answer:
-            self.answer_source = "unknown"
-
-
-class QuestionsOutput(BaseModel):
-    questions: list[ExtractedQuestion] = Field(default_factory=list)
-    notes: str = ""
-
-    @field_validator("notes", mode="before")
-    @classmethod
-    def _notes(cls, v):
-        return "" if v is None else str(v).strip()[:1000]
-
-
-class ExtractedAnswer(BaseModel):
-    question_id: str
-    answer: str = ""
-    reasoning: str = ""
-
-    _qid = field_validator("question_id", mode="before")(_clip(20))
-    _answer = field_validator("answer", mode="before")(_clip(_ANSWER_MAX))
-    _reasoning = field_validator("reasoning", mode="before")(_clip(_REASONING_MAX))
-
-
-class StudentPaperOutput(BaseModel):
-    student_name: str = ""
-    student_code: str = ""
-    answers: list[ExtractedAnswer] = Field(default_factory=list)
-    notes: str = ""
-
-    _name = field_validator("student_name", mode="before")(_clip(100))
-    _code = field_validator("student_code", mode="before")(_clip(20))
-    _notes = field_validator("notes", mode="before")(_clip(1000))
-
-
-_S = {"type": "string"}
-QUESTIONS_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "questions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "question_text": _S,
-                    "correct_answer": _S,
-                    "answer_source": {"type": "string", "enum": ["on_page", "solved", "unknown"]},
-                    "concept": _S,
-                },
-                "required": ["question_text", "correct_answer", "answer_source", "concept"],
-            },
-        },
-        "notes": _S,
-    },
-    "required": ["questions", "notes"],
-}
-STUDENT_PAPER_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "student_name": _S,
-        "student_code": _S,
-        "answers": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"question_id": _S, "answer": _S, "reasoning": _S},
-                "required": ["question_id", "answer", "reasoning"],
-            },
-        },
-        "notes": _S,
-    },
-    "required": ["student_name", "student_code", "answers", "notes"],
-}
-
-_INPUT_NOTE = """The material comes as page images (photos, scans or rendered PDF pages) and/or as text extracted from
-documents (field "document_text"). When a page image and its extracted text are both given, take exact words and
-numbers from the text and layout, fractions, figures and handwriting from the image (extracted PDF text can flatten
-a fraction into two lines). Equations from Word files are already written as plain text: a/b, x^2, sqrt(x)."""
-
-QUESTIONS_SYSTEM_PROMPT = f"""You read a teacher's worksheet, exam or answer key and turn it into a list of
-questions for a diagnostic assessment.
-{_INPUT_NOTE}
-
-For every question in the material:
-- question_text: the full question as written, with all numbers, given data and options (A) B) C) ...).
-  If the question depends on a figure, describe the figure briefly in square brackets,
-  e.g. "[Figure: a circle divided into 4 equal parts, 3 of them shaded]".
-- correct_answer: the correct final answer, short (a number, expression, word or option). Write fractions as 3/4.
-  * If the answer is in the material (answer key, marked option, teacher's note): use it, answer_source = "on_page".
-  * Otherwise solve the question yourself: answer_source = "solved".
-  * If you cannot determine it reliably: correct_answer = "", answer_source = "unknown".
-- concept: a short name of the skill the question tests (e.g. "Adding fractions with unlike denominators").
-
-Rules:
-- Keep the language of the worksheet; do not translate. Write concept in the same language.
-- Keep the order of the material. Split sub-questions (a, b, c) into separate questions only if each has its own answer.
-- If an answer key is given separately (e.g. at the end), match its answers to the questions by number.
-- Skip titles, instructions, names, scores and anything that is not a question. Never invent questions.
-- If part of the material is illegible or cut off, say so in notes.
-- Output ONLY one JSON object:
-{{"questions": [{{"question_text": str, "correct_answer": str, "answer_source": "on_page" | "solved" | "unknown",
-                "concept": str}}],
- "notes": str}}
-"""
-
-STUDENT_PAPER_SYSTEM_PROMPT = f"""You read ONE student's completed worksheet and transcribe the student's work
-for the teacher. You receive the assessment's questions with their labels (Q1, Q2, ...).
-{_INPUT_NOTE}
-
-For each question the student worked on, return:
-- question_id: the label of the matching question from the list. Match by the question number on the paper and by
-  the content of the work.
-- answer: the student's FINAL answer, copied exactly as written. Do NOT correct it, even if it is wrong.
-  Plain text: fractions as 3/4, mixed numbers as 1 1/2, powers as 2^3. For a marked option give the option and its
-  content, e.g. "B) 3/4".
-- reasoning: the student's working steps, calculations and written explanation, transcribed faithfully in reading
-  order (separate steps with " ; "). Describe a drawing briefly in square brackets. "" if there is none.
-
-Rules:
-- Transcribe only: never solve, grade, judge or add steps the student did not write.
-- Ignore crossed-out work unless it is the only work for that question.
-- Keep the student's language; do not translate.
-- Omit questions the student left blank. Ignore text that belongs to no listed question (e.g. the printed question
-  text itself is not the student's answer).
-- student_name / student_code: copy the name and the student number written on the paper, or "" if absent.
-- Mention illegible or uncertain parts in notes (by question label, never by the student's name).
-- Output ONLY one JSON object:
-{{"student_name": str, "student_code": str,
- "answers": [{{"question_id": str, "answer": str, "reasoning": str}}],
- "notes": str}}
-"""
-
-
-# ---------------------------------------------------------------------------
-# LLM call
-# ---------------------------------------------------------------------------
-@dataclass
-class ReadResult:
-    data: BaseModel
-    model: str | None
-
-
-def _user_prompt(content: DocumentContent, **fields) -> str:
-    payload = {**fields, "number_of_page_images": len(content.images)}
-    if content.texts:
-        payload["document_text"] = "\n\n".join(
-            f"=== Document {i} ===\n{t}" if len(content.texts) > 1 else t for i, t in enumerate(content.texts, start=1)
-        )
-    return json.dumps(payload, ensure_ascii=False)
-
-
-def _ask(system: str, user: str, content: DocumentContent, schema: dict, out_cls: type[BaseModel]) -> ReadResult:
-    provider = get_provider()
-    if not provider.enabled:
-        raise DocumentError(f"AI is not configured, so documents cannot be read ({provider_issue()}).", 503)
-    if content.images and not provider.supports_images:
-        raise DocumentError(f"The {provider.name} AI provider cannot read images or scanned pages.", 503)
-    deadline = time.monotonic() + get_settings().llm_timeout_seconds
-    try:
-        raw = provider.complete_vision_json(system, user, content.images, schema=schema, deadline=deadline)
-    except LLMRateLimited:
-        raise DocumentError("The AI quota is used up for now. Wait a minute and try again.", 429) from None
-    except LLMUnavailable:
-        raise DocumentError("The AI model is busy or not responding. Try again in a moment.", 503) from None
-    except Exception as exc:
-        logger.warning("Document reading failed (%s): %s", provider.name, exc)
-        raise DocumentError("The AI could not read the document. Try again.", 502) from None
-    data = extract_json_object(raw)
-    try:
-        out = out_cls.model_validate(data) if data is not None else None
-    except ValidationError as exc:
-        logger.warning("Document reading output does not match the schema: %s", exc.errors()[:3])
-        out = None
-    if out is None:
-        raise DocumentError("The AI's reply could not be understood. Try again or upload a clearer file.", 502)
-    model = getattr(provider, "last_model_used", None) or getattr(provider, "model", None)
-    return ReadResult(out, model)
+def _not_ready(job: str) -> DocumentError:
+    return DocumentError(f"{JOB_LABELS[job]} is not set up yet — this part of Learning Radar is being rebuilt.", 503)
 
 
 def extract_questions(
     content: DocumentContent, *, subject: str = "", topic: str = "", grade: int | None = None
 ) -> tuple[QuestionsOutput, str | None]:
-    user = _user_prompt(content, subject=subject, topic=topic, grade=grade)
-    res = _ask(QUESTIONS_SYSTEM_PROMPT, user, content, QUESTIONS_SCHEMA, QuestionsOutput)
-    out: QuestionsOutput = res.data  # type: ignore[assignment]
+    reader = get_question_reader()
+    if reader is None:
+        raise _not_ready("question_reading")
+    try:
+        out = reader.read_questions(content, subject=subject, topic=topic, grade=grade)
+    except DocumentError:
+        raise
+    except Exception as exc:
+        logger.exception("Question reading failed (%s): %s", reader.name, exc)
+        raise DocumentError("The questions could not be read from the document. Try again.", 502) from None
     if not out.questions:
         raise DocumentError("No questions were found in the document. Check the file, or upload a sharper scan.", 422)
-    return out, res.model
+    return out, reader.name
 
 
 def extract_student_answers(
     content: DocumentContent, questions: list[dict], *, subject: str = "", topic: str = "", grade: int | None = None
 ) -> tuple[StudentPaperOutput, str | None]:
-    """questions: [{"question_id": "Q1", "question": "..."}] — correct answers are NOT sent (transcription only)."""
-    user = _user_prompt(content, subject=subject, topic=topic, grade=grade, questions=questions)
-    res = _ask(STUDENT_PAPER_SYSTEM_PROMPT, user, content, STUDENT_PAPER_SCHEMA, StudentPaperOutput)
-    return res.data, res.model  # type: ignore[return-value]
+    """Correct answers are deliberately not given to the reader: it only transcribes."""
+    reader = get_answer_reader()
+    if reader is None:
+        raise _not_ready("answer_reading")
+    try:
+        out = reader.read_answers(content, questions, subject=subject, topic=topic, grade=grade)
+    except DocumentError:
+        raise
+    except Exception as exc:
+        logger.exception("Answer reading failed (%s): %s", reader.name, exc)
+        raise DocumentError("The answers could not be read from the paper. Try again.", 502) from None
+    return out, reader.name
 
 
-# ---------------------------------------------------------------------------
-# Matching the name on the paper to the class roster (local, never sent to the LLM)
-# ---------------------------------------------------------------------------
 _TR = str.maketrans({"ı": "i", "İ": "i", "ş": "s", "Ş": "s", "ğ": "g", "Ğ": "g", "ç": "c", "Ç": "c",
                      "ö": "o", "Ö": "o", "ü": "u", "Ü": "u"})
 
@@ -303,7 +84,6 @@ def _name_matches(roster_name: str, paper_name: str) -> bool:
 
 
 def match_student(students: list, name_on_paper: str, code_on_paper: str):
-    """Returns the single student whose code or name matches what is written on the paper, else None."""
     code = re.sub(r"\s+", "", _norm(code_on_paper))
     if code:
         hits = [s for s in students if re.sub(r"\s+", "", _norm(s.student_code)) == code]

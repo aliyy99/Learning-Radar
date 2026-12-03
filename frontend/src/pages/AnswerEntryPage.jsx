@@ -7,8 +7,7 @@ import { prepareDocuments } from '../utils/documents'
 
 const key = (sid, qid) => `${sid}:${qid}`
 
-// Answers are not typed in: they come only from the students' papers (read by the AI). A cell that was read from a
-// document (or saved earlier) can still be corrected, because the AI may misread something.
+// Answers come only from documents; cells that were read or saved stay editable for corrections.
 export default function AnswerEntryPage() {
   const { assessmentId } = useParams()
   const navigate = useNavigate()
@@ -22,12 +21,12 @@ export default function AnswerEntryPage() {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [readKeys, setReadKeys] = useState(() => new Set()) // cells that came from a document or were saved
+  const [readKeys, setReadKeys] = useState(() => new Set())
   const [docOpen, setDocOpen] = useState(true)
-  const [docStudent, setDocStudent] = useState('') // '' = recognize from the name on the paper
+  const [docStudent, setDocStudent] = useState('') // '' = recognize from the paper
   const [reading, setReading] = useState(false)
   const [docError, setDocError] = useState(null)
-  const [pendingDoc, setPendingDoc] = useState(null) // read, but the student is not known yet
+  const [pendingDoc, setPendingDoc] = useState(null)
   const [docLog, setDocLog] = useState([])
 
   const questions = assessment.data?.questions ?? []
@@ -130,7 +129,7 @@ export default function AnswerEntryPage() {
     setError(null)
     try {
       await save()
-      setStatus({ tone: 'info', text: 'AI is analyzing every answer… (calls are spaced out for the free quota; this may take a few minutes)' })
+      setStatus({ tone: 'info', text: 'Analyzing every answer…' })
       const runInfo = await api.runDiagnosis(assessmentId)
       navigate(`/assessments/${assessmentId}/diagnosis`, { state: { runInfo } })
     } catch (err) {

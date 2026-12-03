@@ -1,10 +1,3 @@
-// Learning Radar — one-command development environment:  npm run dev  (in the project root)
-//
-// 1. Pre-checks: Python virtual environment, frontend dependencies, .env, free ports
-// 2. The backend (FastAPI, :8000) is started and we wait until /api/health is ready
-// 3. The frontend (Vite, :5173) is started
-// 4. On Ctrl+C or if either process crashes, BOTH are shut down with their child processes (no orphans left)
-
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -31,7 +24,6 @@ function fail(msg) {
   process.exit(1)
 }
 
-// --- 1. Pre-checks -------------------------------------------------------------
 const problems = []
 if (!existsSync(PY)) {
   problems.push(
@@ -54,7 +46,6 @@ if (!existsSync(path.join(BACKEND, '.env'))) {
   console.log(dim('⚠ No backend/.env — AI is not configured, so analyses cannot run (see .env.example).'))
 }
 
-// --- 2-3. Start the processes -----------------------------------------------
 const children = []
 let shuttingDown = false
 
@@ -113,11 +104,8 @@ if (!health) {
   console.error(red('✗ Backend was not ready within 45 seconds. Check the [backend] logs above.'))
   shutdown(1)
 } else {
-  const llm = health.llm ?? {}
-  console.log(
-    green('✓ Backend ready. ') +
-      dim(llm.enabled ? `AI: ${llm.model} (fallback: ${(llm.fallback_models ?? []).join(', ') || '-'})` : `AI disabled${llm.issue ? ` — ${llm.issue}` : ''}`),
-  )
+  const notReady = Object.values(health.engines ?? {}).filter((e) => !e.ready).map((e) => e.label.toLowerCase())
+  console.log(green('✓ Backend ready. ') + dim(notReady.length ? `Not set up yet: ${notReady.join(', ')}` : 'All engines ready'))
   console.log(magenta('▶ Starting frontend (Vite, port 5173)…'))
   start('Frontend', magenta('[frontend]'), process.execPath, [VITE, '--port', String(FRONTEND_PORT), '--strictPort'], FRONTEND)
   const ok = await waitForHttp(`http://localhost:${FRONTEND_PORT}/api/health`, { timeoutMs: 30000 })
