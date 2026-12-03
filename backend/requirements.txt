@@ -4,4 +4,6 @@ sqlalchemy>=2.0
 pydantic>=2.7
 pydantic-settings>=2.3
 pypdfium2>=4.30  # reading PDF text and rendering pages (no external tools needed)
-Pillow>=10.0  # converting/scaling images
+Pillow>=10.0
+rapidocr>=3.10  # OCR (PP-OCRv6, multilingual incl. Turkish); downloads its models on first use
+onnxruntime>=1.20

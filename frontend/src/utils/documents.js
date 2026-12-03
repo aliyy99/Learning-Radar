@@ -1,6 +1,6 @@
 export const MAX_FILES = 10
 const MAX_SIDE = 2200
-const QUALITY = 0.85
+const QUALITY = 0.95
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024

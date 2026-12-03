@@ -116,7 +116,7 @@ export default function AnswerEntryPage() {
     setError(null)
     try {
       const res = await save()
-      setStatus({ tone: 'success', text: `${res.saved} answers saved. Correctness is decided by the AI analysis.` })
+      setStatus({ tone: 'success', text: `${res.saved} answers saved. Correctness is decided by the analysis.` })
     } catch (err) {
       setError(err)
     } finally {
@@ -146,7 +146,7 @@ export default function AnswerEntryPage() {
       <PageHeader
         eyebrow={`Step 2 / 3 · ${assessment.data.class_name}`}
         title="Student answers"
-        subtitle="Upload each student's paper (PDF, Word, a scan or a photo). AI copies the answers and the working steps into the table; you can correct what it misread. Reasoning is used to distinguish different causes behind the same wrong answer."
+        subtitle="Upload each student's paper (PDF, Word, a scan or a photo). The answers and the working steps are copied into the table; you can correct anything misread. Reasoning is used to distinguish different causes behind the same wrong answer."
         actions={
           <>
             <Button variant={docOpen ? 'primary' : 'secondary'} onClick={() => setDocOpen((o) => !o)} disabled={busy}>
@@ -169,7 +169,7 @@ export default function AnswerEntryPage() {
         {docOpen && (
           <Card
             title="Read answers from a student's paper"
-            subtitle="Upload one student's paper at a time — PDF, Word, a scan or photos (several files or pages are fine). AI copies each final answer and the working steps / explanation into the table — it does not correct them."
+            subtitle="Upload one student's paper at a time — PDF, Word, a scan or photos (several files or pages are fine). Each final answer and the working steps are copied into the table as written. Handwriting is read with OCR, so check it."
           >
             <div className="flex flex-wrap items-end gap-3 text-sm">
               <label className="block">

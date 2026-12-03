@@ -17,20 +17,14 @@ from xml.etree import ElementTree as ET
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class ImageInput:
-    mime_type: str
-    data: bytes
-
 MAX_FILES = 10
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
-MAX_IMAGES = 10
-MAX_IMAGE_BYTES = 4 * 1024 * 1024
-MAX_IMAGES_TOTAL = 18 * 1024 * 1024
+MAX_IMAGE_PAGES = 12
 MAX_TEXT_CHARS = 60_000
 MAX_PDF_PAGES = 30
-IMAGE_LONG_SIDE = 2000
+IMAGE_LONG_SIDE = 2400
+MIN_PAGE_TEXT_CHARS = 20
 MIN_EMBEDDED_IMAGE_BYTES = 8 * 1024  # smaller pictures in Office files are usually icons/bullets
 _ZIP_MEMBER_MAX = 60 * 1024 * 1024
 
@@ -49,14 +43,33 @@ class UploadedDocument:
 
 
 @dataclass
+class Page:
+    text: str = ""
+    image: bytes | None = None  # PNG; set only when the page has no text layer and must be OCR'd
+
+
+@dataclass
 class DocumentContent:
-    texts: list[str] = field(default_factory=list)
-    images: list[ImageInput] = field(default_factory=list)
+    pages: list[Page] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
-    def empty(self) -> bool:
-        return not self.images and not any(t.strip() for t in self.texts)
+    def image_pages(self) -> int:
+        return sum(1 for p in self.pages if p.image is not None)
+
+    def add_text(self, text: str) -> None:
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        if text:
+            self.pages.append(Page(text=text))
+
+    def add_image(self, image: bytes, label: str) -> bool:
+        if self.image_pages >= MAX_IMAGE_PAGES:
+            note = f"Only the first {MAX_IMAGE_PAGES} scanned pages/photos are read at once; “{label}” was partly skipped."
+            if note not in self.notes:
+                self.notes.append(note)
+            return False
+        self.pages.append(Page(image=image))
+        return True
 
 
 def decode_uploads(files: list[tuple[str, str]]) -> list[UploadedDocument]:
@@ -84,7 +97,6 @@ def decode_uploads(files: list[tuple[str, str]]) -> list[UploadedDocument]:
 
 
 _HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"heif"}
-_ENGINE_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
 
 
 def sniff_image_type(data: bytes) -> str | None:
@@ -106,7 +118,7 @@ def sniff_image_type(data: bytes) -> str | None:
     return None
 
 
-def _encode_pil(img) -> ImageInput:
+def _encode_pil(img) -> bytes:
     from PIL import Image
 
     if img.mode in ("RGBA", "LA", "P"):
@@ -118,16 +130,13 @@ def _encode_pil(img) -> ImageInput:
         img = img.convert("RGB")
     img.thumbnail((IMAGE_LONG_SIDE, IMAGE_LONG_SIDE))
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=85, optimize=True)
-    return ImageInput("image/jpeg", buf.getvalue())
+    img.save(buf, "PNG")  # lossless: JPEG artifacts measurably hurt OCR of handwriting
+    return buf.getvalue()
 
 
-def to_engine_image(data: bytes) -> ImageInput | None:
-    mime = sniff_image_type(data)
-    if mime is None:
+def normalize_image(data: bytes) -> bytes | None:
+    if sniff_image_type(data) is None:
         return None
-    if mime in _ENGINE_IMAGE_TYPES and len(data) <= MAX_IMAGE_BYTES:
-        return ImageInput(mime, data)
     try:
         from PIL import Image, ImageOps
 
@@ -135,11 +144,11 @@ def to_engine_image(data: bytes) -> ImageInput | None:
             img.seek(0)
             return _encode_pil(ImageOps.exif_transpose(img))
     except Exception as exc:
-        logger.info("Image could not be converted (%s): %s", mime, exc)
-        return ImageInput(mime, data) if mime in _ENGINE_IMAGE_TYPES else None
+        logger.info("Image could not be opened: %s", exc)
+        return None
 
 
-def _read_pdf(data: bytes, out: DocumentContent, label: str) -> str:
+def _read_pdf(data: bytes, out: DocumentContent, label: str) -> None:
     import pypdfium2 as pdfium
 
     try:
@@ -150,28 +159,20 @@ def _read_pdf(data: bytes, out: DocumentContent, label: str) -> str:
         n = len(pdf)
         if n > MAX_PDF_PAGES:
             out.notes.append(f"“{label}” has {n} pages; only the first {MAX_PDF_PAGES} were read.")
-        pages: list[str] = []
-        skipped_images = 0
         for i in range(min(n, MAX_PDF_PAGES)):
             page = pdf[i]
             try:
                 textpage = page.get_textpage()
                 text = textpage.get_text_range().replace("\r\n", "\n").strip()
                 textpage.close()
-                if text:
-                    pages.append(f"[Page {i + 1}]\n{text}")
-                # rendered too: text extraction loses fractions, figures and scans
-                if len(out.images) < MAX_IMAGES:
-                    width, height = page.get_size()
-                    scale = min(2.5, IMAGE_LONG_SIDE / max(width, height, 1))
-                    out.images.append(_encode_pil(page.render(scale=scale).to_pil()))
+                if len(re.sub(r"\s", "", text)) >= MIN_PAGE_TEXT_CHARS:
+                    out.add_text(text)
                 else:
-                    skipped_images += 1
+                    width, height = page.get_size()
+                    scale = min(4.0, IMAGE_LONG_SIDE / max(width, height, 1))
+                    out.add_image(_encode_pil(page.render(scale=scale).to_pil()), label)
             finally:
                 page.close()
-        if skipped_images:
-            out.notes.append(f"Only the text of {skipped_images} page(s) of “{label}” could be used (page image limit).")
-        return "\n\n".join(pages)
     finally:
         pdf.close()
 
@@ -330,21 +331,18 @@ def _odf_text(z: zipfile.ZipFile) -> str:
     return "\n".join(text_of(p).strip() for p in root.iter() if p.tag in (_TXT + "p", _TXT + "h"))
 
 
-def _embedded_images(z: zipfile.ZipFile, prefixes: tuple[str, ...], out: DocumentContent) -> None:
+def _embedded_images(z: zipfile.ZipFile, prefixes: tuple[str, ...], out: DocumentContent, label: str) -> None:
     names = sorted(n for n in z.namelist() if n.startswith(prefixes) and not n.endswith("/"))
     for name in names:
-        if len(out.images) >= MAX_IMAGES:
-            out.notes.append("Some pictures in the document were skipped (picture limit).")
-            return
         info = z.getinfo(name)
         if info.file_size < MIN_EMBEDDED_IMAGE_BYTES or info.file_size > _ZIP_MEMBER_MAX:
             continue
-        img = to_engine_image(z.read(name))
-        if img is not None:
-            out.images.append(img)
+        img = normalize_image(z.read(name))
+        if img is not None and not out.add_image(img, label):
+            return
 
 
-def _read_zip(data: bytes, out: DocumentContent, label: str) -> str:
+def _read_zip(data: bytes, out: DocumentContent, label: str) -> None:
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -366,8 +364,12 @@ def _read_zip(data: bytes, out: DocumentContent, label: str) -> str:
                 raise DocumentError(f"“{label}” is a ZIP archive, not a document. Upload the files inside it instead.", 415)
         except ET.ParseError:
             raise DocumentError(f"“{label}” is damaged and could not be read", 422) from None
-        _embedded_images(z, media, out)
-        return text
+        # Pictures are OCR'd only when the document has no text (e.g. a scan pasted into Word);
+        # otherwise they are figures whose OCR would only add noise.
+        if len(re.sub(r"\s", "", text)) >= MIN_PAGE_TEXT_CHARS:
+            out.add_text(text)
+        else:
+            _embedded_images(z, media, out, label)
 
 
 def _soffice() -> str | None:
@@ -437,19 +439,16 @@ def _html_to_text(raw: str) -> str:
 SUPPORTED_TYPES = "images, PDF, Word, PowerPoint, Excel, OpenDocument, RTF or text files"
 
 
-def _read_one(doc: UploadedDocument, out: DocumentContent) -> str:
+def _read_one(doc: UploadedDocument, out: DocumentContent) -> None:
     data, label = doc.data, doc.name
     if data.startswith(b"%PDF"):
         return _read_pdf(data, out, label)
     if sniff_image_type(data):
-        if len(out.images) >= MAX_IMAGES:
-            out.notes.append(f"“{label}” was skipped: at most {MAX_IMAGES} pages/pictures can be read at once.")
-            return ""
-        img = to_engine_image(data)
+        img = normalize_image(data)
         if img is None:
             raise DocumentError(f"“{label}” is an image format that could not be read. Save it as JPEG or PNG.", 415)
-        out.images.append(img)
-        return ""
+        out.add_image(img, label)
+        return None
     if data.startswith(b"PK\x03\x04"):
         return _read_zip(data, out, label)
     if data.startswith(b"\xd0\xcf\x11\xe0") or data.startswith(b"{\\rtf"):
@@ -458,7 +457,7 @@ def _read_one(doc: UploadedDocument, out: DocumentContent) -> str:
         if pdf is not None:
             return _read_pdf(pdf, out, label)
         if suffix == ".rtf":
-            return _rtf_to_text(data.decode("latin-1"))
+            return out.add_text(_rtf_to_text(data.decode("latin-1")))
         raise DocumentError(
             f"“{label}” is an old Office file (.doc/.xls/.ppt). Save it as .docx or PDF and upload it again "
             "(or install LibreOffice so these files can be read).",
@@ -469,32 +468,21 @@ def _read_one(doc: UploadedDocument, out: DocumentContent) -> str:
         raise DocumentError(f"“{label}” is not a supported file. Upload {SUPPORTED_TYPES}.", 415)
     if re.search(r"(?i)<(html|body|p|div|table)\b", text[:5000]):
         text = _html_to_text(text)
-    return text
+    out.add_text(text)
 
 
 def read_documents(docs: list[UploadedDocument]) -> DocumentContent:
     out = DocumentContent()
     for doc in docs:
-        text = re.sub(r"\n{3,}", "\n\n", _read_one(doc, out)).strip()
-        if text:
-            out.texts.append(text)
-    total = sum(len(t) for t in out.texts)
-    if total > MAX_TEXT_CHARS:
-        out.notes.append("The documents are very long; only the beginning was read.")
-        kept, budget = [], MAX_TEXT_CHARS
-        for t in out.texts:
-            if budget <= 0:
-                break
-            kept.append(t[:budget])
-            budget -= len(t)
-        out.texts = kept
-    size = 0
-    for i, img in enumerate(out.images):
-        size += len(img.data)
-        if size > MAX_IMAGES_TOTAL:
-            out.notes.append("Some pages were not sent as images because the files are too large in total.")
-            out.images = out.images[:i]
-            break
-    if out.empty:
+        _read_one(doc, out)
+    budget = MAX_TEXT_CHARS
+    for page in out.pages:
+        if len(page.text) > budget:
+            page.text = page.text[: max(budget, 0)]
+            if "The documents are very long; only the beginning was read." not in out.notes:
+                out.notes.append("The documents are very long; only the beginning was read.")
+        budget -= len(page.text)
+    out.pages = [p for p in out.pages if p.text or p.image is not None]
+    if not out.pages:
         raise DocumentError("Nothing readable was found in the file(s).", 422)
     return out

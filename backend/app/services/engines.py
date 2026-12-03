@@ -34,11 +34,15 @@ class AnswerAnalyzer(Protocol):
 
 
 def get_question_reader() -> QuestionReader | None:
-    return None
+    from .question_reader import RuleQuestionReader
+
+    return RuleQuestionReader()
 
 
 def get_answer_reader() -> AnswerReader | None:
-    return None
+    from .answer_reader import RuleAnswerReader
+
+    return RuleAnswerReader()
 
 
 def get_answer_analyzer() -> AnswerAnalyzer | None:

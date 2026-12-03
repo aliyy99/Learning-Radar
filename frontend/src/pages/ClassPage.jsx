@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, ButtonLink, Card, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { Button, ButtonLink, Card, DocumentButton, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { prepareDocuments } from '../utils/documents'
 import { autoSlashClassName, formatDate, gradeFromClassName } from '../utils/format'
 
 const INPUT = 'rounded-lg border border-slate-300 px-3 py-2 text-sm'
@@ -35,6 +36,109 @@ function AddStudentForm({ classId, onCreated }) {
       </div>
       <ErrorBox error={error} />
     </form>
+  )
+}
+
+function ImportStudents({ classId, onCreated }) {
+  const [rows, setRows] = useState(null)
+  const [notes, setNotes] = useState([])
+  const [reading, setReading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
+  const [result, setResult] = useState(null)
+
+  async function read(fileList) {
+    setReading(true)
+    setError(null)
+    setResult(null)
+    try {
+      const files = await prepareDocuments(fileList)
+      const res = await api.previewStudentImport({ class_id: Number(classId), files })
+      setRows(res.students.map((s) => ({ ...s, include: !s.exists })))
+      setNotes(res.notes)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setReading(false)
+    }
+  }
+
+  const update = (i, patch) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+  const chosen = rows?.filter((r) => r.include && r.name.trim() && r.student_code.trim()) ?? []
+
+  async function save() {
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await api.createStudentsBulk({
+        class_id: Number(classId),
+        students: chosen.map((r) => ({ name: r.name.trim(), student_code: r.student_code.trim() })),
+      })
+      const skipped = res.skipped.length ? `, ${res.skipped.length} skipped (code already in the class)` : ''
+      setResult(`${res.created} student(s) added${skipped}.`)
+      setRows(null)
+      setNotes([])
+      onCreated()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <DocumentButton onFiles={read} busy={reading} disabled={saving} variant="secondary">
+          Import students from a file
+        </DocumentButton>
+        <span className="text-xs text-slate-500">Excel, CSV, Word, PDF or a photo of the class list</span>
+      </div>
+      {result && <Notice tone="success">{result}</Notice>}
+      {notes.length > 0 && <Notice tone="warn">{notes.join(' ')}</Notice>}
+      <ErrorBox error={error} />
+      {rows?.length > 0 && (
+        <div className="rounded-lg border border-slate-200 p-3">
+          <p className="mb-2 text-sm font-medium text-slate-700">
+            {rows.length} student(s) found — check them, then add the selected ones
+          </p>
+          <ul className="max-h-96 space-y-1 overflow-y-auto">
+            {rows.map((r, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  aria-label={`Add ${r.name}`}
+                  checked={r.include}
+                  onChange={(e) => update(i, { include: e.target.checked })}
+                />
+                <input
+                  aria-label={`Code of ${r.name}`}
+                  value={r.student_code}
+                  onChange={(e) => update(i, { student_code: e.target.value, code_generated: false })}
+                  className={`w-28 font-mono ${INPUT} py-1`}
+                />
+                <input
+                  aria-label={`Name ${i + 1}`}
+                  value={r.name}
+                  onChange={(e) => update(i, { name: e.target.value })}
+                  className={`min-w-0 flex-1 ${INPUT} py-1`}
+                />
+                {r.code_generated && <span className="text-xs text-amber-700">generated code</span>}
+                {r.exists && <span className="text-xs text-red-700">already in the class</span>}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex gap-2">
+            <Button onClick={save} disabled={saving || chosen.length === 0}>
+              {saving ? 'Adding…' : `Add ${chosen.length} student(s)`}
+            </Button>
+            <Button variant="ghost" onClick={() => setRows(null)} disabled={saving}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -282,6 +386,9 @@ export default function ClassPage() {
               )}
               <div className="mt-5">
                 <AddStudentForm classId={classId} onCreated={studentsChanged} />
+              </div>
+              <div className="mt-5">
+                <ImportStudents classId={classId} onCreated={studentsChanged} />
               </div>
             </>
           )}

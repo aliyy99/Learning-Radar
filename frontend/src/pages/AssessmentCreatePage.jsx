@@ -8,7 +8,7 @@ import { prepareDocuments } from '../utils/documents'
 const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2'
 
 const SOURCE_BADGE = {
-  solved: { text: 'Answer worked out by AI — check it', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  solved: { text: 'Answer calculated automatically — check it', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
   unknown: { text: 'Correct answer needed', cls: 'bg-red-50 text-red-700 ring-red-200' },
   on_page: { text: 'From document', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
 }
@@ -75,9 +75,9 @@ export default function AssessmentCreatePage() {
       const solved = res.questions.filter((q) => q.answer_source === 'solved').length
       const unknown = res.questions.filter((q) => q.answer_source === 'unknown').length
       const parts = [`${res.questions.length} question(s) read from the document.`]
-      if (solved) parts.push(`${solved} answer(s) were worked out by AI — check them.`)
+      if (solved) parts.push(`${solved} answer(s) were calculated automatically — check them.`)
       if (unknown) parts.push(`${unknown} question(s) need a correct answer.`)
-      if (res.notes) parts.push(`AI note: ${res.notes}`)
+      if (res.notes) parts.push(res.notes)
       setReadNote({ tone: solved || unknown ? 'warn' : 'success', text: parts.join(' ') })
     } catch (err) {
       setReadError(err)
@@ -118,7 +118,7 @@ export default function AssessmentCreatePage() {
       <PageHeader
         eyebrow="Step 1 / 3"
         title="New diagnostic assessment"
-        subtitle="Upload your worksheet or answer key — PDF, Word, a scan or a photo — and AI reads the questions. AI analyzes every student answer and groups the errors it finds into categories."
+        subtitle="Upload your worksheet or answer key — PDF, Word, a scan or a photo — and the questions and answers are read from it."
       />
       <ErrorBox error={classes.error} />
       {classes.data?.length === 0 && (
@@ -168,7 +168,7 @@ export default function AssessmentCreatePage() {
 
           <Card
             title="Questions"
-            subtitle={`${custom.length} question(s) added · upload your worksheet and AI reads the questions and answers`}
+            subtitle={`${custom.length} question(s) added · upload your worksheet to read the questions and answers`}
             actions={<DocumentButton onFiles={addFromDocument} busy={reading} disabled={busy} />}
           >
             <div className="mb-4 space-y-2 empty:hidden">

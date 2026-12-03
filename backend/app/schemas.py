@@ -179,3 +179,35 @@ class AnswerDocumentOut(BaseModel):
     answers: list[DocumentAnswerOut]
     notes: list[str] = []
     model: str | None = None
+
+
+class StudentImportIn(BaseModel):
+    class_id: int
+    files: list[UploadedFile] = Field(min_length=1, max_length=10)
+
+
+class ImportedStudentOut(BaseModel):
+    name: str
+    student_code: str
+    code_generated: bool = False
+    exists: bool = False
+
+
+class StudentImportOut(BaseModel):
+    students: list[ImportedStudentOut]
+    notes: list[str] = []
+
+
+class StudentDraft(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    student_code: str = Field(min_length=1, max_length=20)
+
+
+class StudentBulkIn(BaseModel):
+    class_id: int
+    students: list[StudentDraft] = Field(min_length=1, max_length=500)
+
+
+class StudentBulkOut(BaseModel):
+    created: int
+    skipped: list[str] = []
