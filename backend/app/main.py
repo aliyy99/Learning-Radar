@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from .config import get_settings
 from .database import init_db
-from .routes import answers, assessments, classes, dashboard, diagnosis, photo_import, students
+from .routes import answers, assessments, classes, dashboard, diagnosis, document_import, students
 from .services.ai_service import ai_status
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -40,7 +40,7 @@ async def unhandled_error(request: Request, exc: Exception):
 
 for r in (
     classes.router, students.router, assessments.router, answers.router, diagnosis.router, dashboard.router,
-    photo_import.router,
+    document_import.router,
 ):
     app.include_router(r)
 

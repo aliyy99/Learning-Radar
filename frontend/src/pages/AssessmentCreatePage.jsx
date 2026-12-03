@@ -2,56 +2,18 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, Card, ErrorBox, Notice, PageHeader, PhotoButton, Spinner } from '../components/ui'
-import { preparePhotos } from '../utils/photo'
+import { Button, Card, DocumentButton, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { prepareDocuments } from '../utils/documents'
 
 const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2'
-const EMPTY_DRAFT = { question_text: '', correct_answer: '', concept: '' }
-
-function CustomQuestionForm({ onAdd }) {
-  const [draft, setDraft] = useState(EMPTY_DRAFT)
-  const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }))
-  const ready = draft.question_text.trim() && draft.correct_answer.trim()
-
-  function add() {
-    onAdd({
-      question_text: draft.question_text.trim(),
-      correct_answer: draft.correct_answer.trim(),
-      concept: draft.concept.trim(),
-    })
-    setDraft(EMPTY_DRAFT)
-  }
-
-  return (
-    <div className="space-y-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm">
-      <label className="block">
-        <span className="font-medium text-slate-700">Question</span>
-        <textarea value={draft.question_text} onChange={set('question_text')} rows={2} placeholder="e.g. What is 2/3 + 1/6?" className={INPUT} />
-      </label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          <span className="font-medium text-slate-700">Correct answer</span>
-          <input value={draft.correct_answer} onChange={set('correct_answer')} placeholder="e.g. 5/6" className={INPUT} />
-        </label>
-        <label className="block">
-          <span className="font-medium text-slate-700">Concept (optional)</span>
-          <input value={draft.concept} onChange={set('concept')} placeholder="e.g. Adding with unlike denominators" className={INPUT} />
-        </label>
-      </div>
-      <Button variant="secondary" onClick={add} disabled={!ready}>
-        + Add question
-      </Button>
-    </div>
-  )
-}
 
 const SOURCE_BADGE = {
   solved: { text: 'Answer worked out by AI — check it', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
   unknown: { text: 'Correct answer needed', cls: 'bg-red-50 text-red-700 ring-red-200' },
-  on_page: { text: 'From photo', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
+  on_page: { text: 'From document', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
 }
 
-// One teacher question, editable in place (questions read from a photo may need a fix).
+// One question read from the teacher's document, editable in place (the AI may misread something).
 function CustomQuestionItem({ index, q, onChange, onRemove }) {
   const set = (k) => (e) => onChange({ ...q, [k]: e.target.value, ...(k === 'correct_answer' ? { answer_source: 'checked' } : {}) })
   const missing = !q.correct_answer.trim()
@@ -91,10 +53,9 @@ export default function AssessmentCreatePage() {
   const [custom, setCustom] = useState([])
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [manualOpen, setManualOpen] = useState(false)
   const [reading, setReading] = useState(false)
-  const [photoError, setPhotoError] = useState(null)
-  const [photoNote, setPhotoNote] = useState(null)
+  const [readError, setReadError] = useState(null)
+  const [readNote, setReadNote] = useState(null)
 
   useEffect(() => {
     if (!classId && classes.data?.length) setClassId(String(classes.data[0].id))
@@ -103,24 +64,24 @@ export default function AssessmentCreatePage() {
   const total = custom.length
   const missingAnswers = custom.filter((q) => !q.correct_answer.trim()).length
 
-  async function addFromPhoto(files) {
+  async function addFromDocument(fileList) {
     setReading(true)
-    setPhotoError(null)
-    setPhotoNote(null)
+    setReadError(null)
+    setReadNote(null)
     try {
-      const images = await preparePhotos(files)
+      const files = await prepareDocuments(fileList)
       const grade = classes.data?.find((c) => String(c.id) === String(classId))?.grade
-      const res = await api.questionsFromPhoto({ images, subject: subject.trim(), topic: topic.trim(), grade })
+      const res = await api.questionsFromDocument({ files, subject: subject.trim(), topic: topic.trim(), grade })
       setCustom((c) => [...c, ...res.questions])
       const solved = res.questions.filter((q) => q.answer_source === 'solved').length
       const unknown = res.questions.filter((q) => q.answer_source === 'unknown').length
-      const parts = [`${res.questions.length} question(s) read from the photo.`]
+      const parts = [`${res.questions.length} question(s) read from the document.`]
       if (solved) parts.push(`${solved} answer(s) were worked out by AI — check them.`)
       if (unknown) parts.push(`${unknown} question(s) need a correct answer.`)
       if (res.notes) parts.push(`AI note: ${res.notes}`)
-      setPhotoNote({ tone: solved || unknown ? 'warn' : 'success', text: parts.join(' ') })
+      setReadNote({ tone: solved || unknown ? 'warn' : 'success', text: parts.join(' ') })
     } catch (err) {
-      setPhotoError(err)
+      setReadError(err)
     } finally {
       setReading(false)
     }
@@ -158,7 +119,7 @@ export default function AssessmentCreatePage() {
       <PageHeader
         eyebrow="Step 1 / 3"
         title="New diagnostic assessment"
-        subtitle="Add your questions from a photo of your worksheet (or type them). AI analyzes every student answer and groups the errors it finds into categories."
+        subtitle="Upload your worksheet or answer key — PDF, Word, a scan or a photo — and AI reads the questions. AI analyzes every student answer and groups the errors it finds into categories."
       />
       <ErrorBox error={classes.error} />
       {classes.data?.length === 0 && (
@@ -208,15 +169,15 @@ export default function AssessmentCreatePage() {
 
           <Card
             title="Questions"
-            subtitle={`${custom.length} question(s) added · photograph your worksheet and AI reads the questions and answers`}
-            actions={<PhotoButton onFiles={addFromPhoto} busy={reading} disabled={busy} />}
+            subtitle={`${custom.length} question(s) added · upload your worksheet and AI reads the questions and answers`}
+            actions={<DocumentButton onFiles={addFromDocument} busy={reading} disabled={busy} />}
           >
             <div className="mb-4 space-y-2 empty:hidden">
-              {photoNote && <Notice tone={photoNote.tone}>{photoNote.text}</Notice>}
-              <ErrorBox error={photoError} />
+              {readNote && <Notice tone={readNote.tone}>{readNote.text}</Notice>}
+              <ErrorBox error={readError} />
             </div>
             {custom.length > 0 ? (
-              <ol className="mb-4 space-y-2">
+              <ol className="space-y-2">
                 {custom.map((q, i) => (
                   <CustomQuestionItem
                     key={i}
@@ -229,18 +190,11 @@ export default function AssessmentCreatePage() {
               </ol>
             ) : (
               !reading && (
-                <p className="mb-4 text-sm text-slate-500">
-                  Take a photo of your question sheet (or answer key) — several pages at once are fine. The questions appear here for
-                  you to check before the assessment is created.
+                <p className="text-sm text-slate-500">
+                  Upload your question sheet or answer key: PDF, Word, PowerPoint, a scan or a photo — several files or pages at once
+                  are fine. The questions appear here for you to check before the assessment is created.
                 </p>
               )
-            )}
-            {manualOpen ? (
-              <CustomQuestionForm onAdd={(q) => setCustom((c) => [...c, { ...q, answer_source: 'checked' }])} />
-            ) : (
-              <Button variant="ghost" className="px-0" onClick={() => setManualOpen(true)}>
-                + Type a question instead
-              </Button>
             )}
           </Card>
 

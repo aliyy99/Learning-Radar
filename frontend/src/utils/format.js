@@ -74,3 +74,32 @@ export const SOURCE_LABEL = {
   blank: 'Blank answer',
   failed: 'Not analyzed',
 }
+
+/**
+ * Class names are written as "<grade>/<section>", e.g. 7/B. The "/" is added automatically while typing:
+ * "7" -> "7/", "7b" -> "7/B". "1" waits for the next key, since it may become 10, 11 or 12.
+ * Deleting is never undone, so the teacher can still erase the "/".
+ */
+export function autoSlashClassName(prev, next) {
+  if (next.length <= prev.length) return next // the user is deleting
+  next = next.replace(/^(\d{1,2})\/[\s/]+/, '$1/') // a "/" or space typed out of habit after the automatic one
+  const withSection = next.match(/^(\d{1,2})\s*([A-Za-zÇĞİÖŞÜçğıöşü].*)$/)
+  if (withSection) {
+    const [, num, rest] = withSection
+    return `${num}/${rest.length === 1 ? rest.toLocaleUpperCase('tr') : rest}`
+  }
+  if (/^\d{1,2}$/.test(next)) {
+    const n = Number(next)
+    if ((n >= 2 && n <= 9) || (n >= 10 && n <= 12)) return `${next}/`
+  }
+  const afterSlash = next.match(/^(\d{1,2}\/)([a-zçğıöşü])$/)
+  if (afterSlash) return afterSlash[1] + afterSlash[2].toLocaleUpperCase('tr')
+  return next
+}
+
+/** The grade at the start of a class name ("7/B" -> 7), or null. */
+export function gradeFromClassName(name) {
+  const m = name.match(/^(\d{1,2})\//)
+  const n = m ? Number(m[1]) : NaN
+  return n >= 1 && n <= 12 ? n : null
+}

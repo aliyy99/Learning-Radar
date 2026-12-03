@@ -49,7 +49,7 @@ class StudentOut(ORM):
 
 # --- Assessment ---
 class QuestionIn(BaseModel):
-    """A question of the assessment, typed by the teacher or read from a photo of their worksheet."""
+    """A question of the assessment, read by the AI from the teacher's worksheet (photo, PDF, Word, ...)."""
 
     question_text: str = Field(min_length=1, max_length=2000)
     correct_answer: str = Field(min_length=1, max_length=200)
@@ -137,51 +137,58 @@ class DiagnosisOut(ORM):
     created_at: datetime
 
 
-# --- Photo import (reading worksheets with AI) ---
-# Photos are sent as base64 strings (a data: URL prefix is accepted); ~8 MB of image ≈ 11 MB of base64.
-PhotoData = Annotated[str, Field(min_length=1, max_length=12_000_000)]
+# --- Document import (reading worksheets with AI) ---
+# Files are sent as base64 strings (a data: URL prefix is accepted); 25 MB of file ≈ 34 MB of base64.
+FileData = Annotated[str, Field(min_length=1, max_length=36_000_000)]
 
 
-class QuestionPhotoIn(BaseModel):
-    images: list[PhotoData] = Field(min_length=1, max_length=6)
+class UploadedFile(BaseModel):
+    """Any document: photo, scan, PDF, Word, ... The type is detected on the server from the content."""
+
+    name: str = Field(default="", max_length=255)
+    data: FileData
+
+
+class QuestionDocumentIn(BaseModel):
+    files: list[UploadedFile] = Field(min_length=1, max_length=10)
     subject: str = Field(default="", max_length=100)
     topic: str = Field(default="", max_length=100)
     grade: int | None = Field(default=None, ge=1, le=12)
 
 
-class PhotoQuestionOut(BaseModel):
+class DocumentQuestionOut(BaseModel):
     question_text: str
     correct_answer: str
     concept: str
-    # on_page = read from the photo; solved = worked out by AI (check it); unknown = fill it in
+    # on_page = read from the document; solved = worked out by AI (check it); unknown = fill it in
     answer_source: str
 
 
-class QuestionPhotoOut(BaseModel):
-    questions: list[PhotoQuestionOut]
+class QuestionDocumentOut(BaseModel):
+    questions: list[DocumentQuestionOut]
     notes: str = ""
     model: str | None = None
 
 
-class AnswerPhotoIn(BaseModel):
-    images: list[PhotoData] = Field(min_length=1, max_length=6)
+class AnswerDocumentIn(BaseModel):
+    files: list[UploadedFile] = Field(min_length=1, max_length=10)
     # Whose paper this is. If omitted, the name/number written on the paper is matched to the class roster.
     student_id: int | None = None
 
 
-class PhotoAnswerOut(BaseModel):
+class DocumentAnswerOut(BaseModel):
     question_id: int
     label: str
     answer: str
     reasoning: str
 
 
-class AnswerPhotoOut(BaseModel):
+class AnswerDocumentOut(BaseModel):
     assessment_id: int
     # None when the student was not given and could not be recognized from the paper — the teacher picks one.
     student_id: int | None
     student_detected: bool = False
     name_on_paper: str = ""
-    answers: list[PhotoAnswerOut]
+    answers: list[DocumentAnswerOut]
     notes: list[str] = []
     model: str | None = None

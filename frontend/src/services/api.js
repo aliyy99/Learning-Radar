@@ -48,10 +48,10 @@ export const api = {
   getAnswers: (id) => request(`/assessments/${id}/answers`),
   saveAnswers: (assessmentId, answers) =>
     request('/answers/bulk', { method: 'POST', body: { assessment_id: assessmentId, answers } }),
-  // Photo import (AI reads the photo; nothing is saved until the teacher confirms)
-  questionsFromPhoto: (payload) => request('/photo-import/questions', { method: 'POST', body: payload }),
-  answersFromPhoto: (assessmentId, payload) =>
-    request(`/assessments/${assessmentId}/photo-answers`, { method: 'POST', body: payload }),
+  // Document import (AI reads photos, PDF, Word, ...; nothing is saved until the teacher confirms)
+  questionsFromDocument: (payload) => request('/document-import/questions', { method: 'POST', body: payload }),
+  answersFromDocument: (assessmentId, payload) =>
+    request(`/assessments/${assessmentId}/document-answers`, { method: 'POST', body: payload }),
   runDiagnosis: (id) => request(`/diagnosis/${id}`, { method: 'POST' }),
   getDiagnoses: (id, studentId) => request(`/diagnosis/${id}`, { params: { student_id: studentId } }),
   getDashboard: (id) => request(`/dashboard/${id}`),

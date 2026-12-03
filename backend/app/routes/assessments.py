@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api", tags=["assessments"])
 
 
 def create_assessment(db: Session, payload: AssessmentCreate) -> Assessment:
-    """Creates an assessment from the teacher's questions (typed or read from a photo)."""
+    """Creates an assessment from the teacher's questions (read from their documents by the AI)."""
     school_class = db.get(SchoolClass, payload.class_id)
     if school_class is None:
         raise HTTPException(404, "Class not found")

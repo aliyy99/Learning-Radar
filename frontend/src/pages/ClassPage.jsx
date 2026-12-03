@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
 import { Button, ButtonLink, Card, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
-import { formatDate } from '../utils/format'
+import { autoSlashClassName, formatDate, gradeFromClassName } from '../utils/format'
 
 const INPUT = 'rounded-lg border border-slate-300 px-3 py-2 text-sm'
 const GRADES = Array.from({ length: 12 }, (_, i) => i + 1)
@@ -61,7 +61,18 @@ function EditClassForm({ cls, onSaved, onCancel }) {
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-sm">
             <span className="block font-medium text-slate-700">Class name</span>
-            <input aria-label="Class name" required value={name} onChange={(e) => setName(e.target.value)} className={`mt-1 w-48 ${INPUT}`} />
+            <input
+              aria-label="Class name"
+              required
+              value={name}
+              onChange={(e) => {
+                const next = autoSlashClassName(name, e.target.value)
+                setName(next)
+                const g = gradeFromClassName(next)
+                if (g) setGrade(g)
+              }}
+              className={`mt-1 w-48 ${INPUT}`}
+            />
           </label>
           <label className="text-sm">
             <span className="block font-medium text-slate-700">Grade</span>

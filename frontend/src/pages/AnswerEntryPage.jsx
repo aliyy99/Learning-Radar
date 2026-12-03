@@ -2,34 +2,13 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, CameraIcon, Card, ErrorBox, Notice, PageHeader, PhotoButton, Spinner } from '../components/ui'
-import { preparePhotos } from '../utils/photo'
+import { Button, Card, DocumentButton, DocumentIcon, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { prepareDocuments } from '../utils/documents'
 
 const key = (sid, qid) => `${sid}:${qid}`
 
-function parsePasted(text, students, questions) {
-  const byCode = Object.fromEntries(students.map((s) => [s.student_code.toUpperCase(), s.id]))
-  const byLabel = Object.fromEntries(questions.map((q) => [q.label.toUpperCase(), q.id]))
-  const cells = {}
-  const errors = []
-  text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .forEach((line, i) => {
-      const parts = line.split(/\t|;/).map((p) => p.trim())
-      const [code, label, answer = '', ...rest] = parts
-      const sid = byCode[code?.toUpperCase()]
-      const qid = byLabel[label?.toUpperCase()]
-      if (!sid || !qid) {
-        errors.push(`Line ${i + 1}: student code or question label not recognized (“${line.slice(0, 40)}”)`)
-        return
-      }
-      cells[key(sid, qid)] = { answer, reasoning: rest.join(' ; ') }
-    })
-  return { cells, errors }
-}
-
+// Answers are not typed in: they come only from the students' papers (read by the AI). A cell that was read from a
+// document (or saved earlier) can still be corrected, because the AI may misread something.
 export default function AnswerEntryPage() {
   const { assessmentId } = useParams()
   const navigate = useNavigate()
@@ -43,15 +22,13 @@ export default function AnswerEntryPage() {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [pasteOpen, setPasteOpen] = useState(false)
-  const [pasteText, setPasteText] = useState('')
-  const [pasteErrors, setPasteErrors] = useState([])
-  const [photoOpen, setPhotoOpen] = useState(false)
-  const [photoStudent, setPhotoStudent] = useState('') // '' = recognize from the name on the paper
+  const [readKeys, setReadKeys] = useState(() => new Set()) // cells that came from a document or were saved
+  const [docOpen, setDocOpen] = useState(true)
+  const [docStudent, setDocStudent] = useState('') // '' = recognize from the name on the paper
   const [reading, setReading] = useState(false)
-  const [photoError, setPhotoError] = useState(null)
-  const [pendingPhoto, setPendingPhoto] = useState(null) // read, but the student is not known yet
-  const [photoLog, setPhotoLog] = useState([])
+  const [docError, setDocError] = useState(null)
+  const [pendingDoc, setPendingDoc] = useState(null) // read, but the student is not known yet
+  const [docLog, setDocLog] = useState([])
 
   const questions = assessment.data?.questions ?? []
 
@@ -64,6 +41,7 @@ export default function AnswerEntryPage() {
         const c = {}
         rows.forEach((r) => (c[key(r.student_id, r.question_id)] = { answer: r.answer, reasoning: r.reasoning ?? '' }))
         setCells(c)
+        setReadKeys(new Set(Object.keys(c)))
       })
       .catch(setError)
     return () => {
@@ -79,7 +57,7 @@ export default function AnswerEntryPage() {
     setDirty(true)
   }
 
-  function applyPhotoAnswers(res, studentId) {
+  function applyDocumentAnswers(res, studentId) {
     const sid = Number(studentId)
     const s = students.data.find((x) => x.id === sid)
     setCells((c) => {
@@ -87,12 +65,13 @@ export default function AnswerEntryPage() {
       res.answers.forEach((a) => (next[key(sid, a.question_id)] = { answer: a.answer, reasoning: a.reasoning ?? '' }))
       return next
     })
+    setReadKeys((k) => new Set([...k, ...res.answers.map((a) => key(sid, a.question_id))]))
     if (res.answers.some((a) => a.reasoning)) setExpanded((e) => ({ ...e, [sid]: true }))
     setDirty(true)
-    setPendingPhoto(null)
-    setPhotoStudent('')
+    setPendingDoc(null)
+    setDocStudent('')
     const labels = res.answers.map((a) => a.label).join(', ')
-    setPhotoLog((log) => [
+    setDocLog((log) => [
       {
         id: Date.now(),
         student: s ? `${s.student_code} ${s.name}` : `#${sid}`,
@@ -101,34 +80,22 @@ export default function AnswerEntryPage() {
       },
       ...log.slice(0, 9),
     ])
-    setStatus({ tone: 'info', text: `Answers read from the photo were put in the table for ${s?.student_code ?? 'the student'}. Check them, then save.` })
+    setStatus({ tone: 'info', text: `Answers read from the document were put in the table for ${s?.student_code ?? 'the student'}. Check them, then save.` })
   }
 
-  async function readPhoto(files) {
+  async function readDocument(fileList) {
     setReading(true)
-    setPhotoError(null)
-    setPendingPhoto(null)
+    setDocError(null)
+    setPendingDoc(null)
     try {
-      const images = await preparePhotos(files)
-      const res = await api.answersFromPhoto(assessmentId, { images, student_id: photoStudent ? Number(photoStudent) : null })
-      if (res.student_id == null) setPendingPhoto(res)
-      else applyPhotoAnswers(res, res.student_id)
+      const files = await prepareDocuments(fileList)
+      const res = await api.answersFromDocument(assessmentId, { files, student_id: docStudent ? Number(docStudent) : null })
+      if (res.student_id == null) setPendingDoc(res)
+      else applyDocumentAnswers(res, res.student_id)
     } catch (err) {
-      setPhotoError(err)
+      setDocError(err)
     } finally {
       setReading(false)
-    }
-  }
-
-  function applyPaste() {
-    const { cells: pasted, errors } = parsePasted(pasteText, students.data, questions)
-    setPasteErrors(errors)
-    const n = Object.keys(pasted).length
-    if (n) {
-      setCells((c) => ({ ...c, ...pasted }))
-      setDirty(true)
-      setStatus({ tone: 'info', text: `${n} answers pasted${errors.length ? `, ${errors.length} lines skipped` : ''}. Don't forget to save.` })
-      if (!errors.length) setPasteOpen(false)
     }
   }
 
@@ -179,16 +146,13 @@ export default function AnswerEntryPage() {
     <>
       <PageHeader
         eyebrow={`Step 2 / 3 · ${assessment.data.class_name}`}
-        title="Enter student answers"
-        subtitle="For each student, enter the answer and any working steps/reasoning. Reasoning is used to distinguish different causes behind the same wrong answer."
+        title="Student answers"
+        subtitle="Upload each student's paper (PDF, Word, a scan or a photo). AI copies the answers and the working steps into the table; you can correct what it misread. Reasoning is used to distinguish different causes behind the same wrong answer."
         actions={
           <>
-            <Button variant={photoOpen ? 'primary' : 'secondary'} onClick={() => setPhotoOpen((o) => !o)} disabled={busy}>
-              <CameraIcon />
-              Read from photo
-            </Button>
-            <Button variant="secondary" onClick={() => setPasteOpen((o) => !o)} disabled={busy}>
-              Bulk paste
+            <Button variant={docOpen ? 'primary' : 'secondary'} onClick={() => setDocOpen((o) => !o)} disabled={busy}>
+              <DocumentIcon />
+              Add document
             </Button>
             <Button variant="secondary" onClick={onSave} disabled={busy || !dirty}>
               Save
@@ -203,17 +167,17 @@ export default function AnswerEntryPage() {
       <div className="mb-4 space-y-3">
         {status && <Notice tone={status.tone}>{status.text}</Notice>}
         <ErrorBox error={error} />
-        {photoOpen && (
+        {docOpen && (
           <Card
-            title="Read answers from a photo"
-            subtitle="Photograph one student's paper (several pages are fine). AI copies each final answer and the working steps / explanation into the table — it does not correct them."
+            title="Read answers from a student's paper"
+            subtitle="Upload one student's paper at a time — PDF, Word, a scan or photos (several files or pages are fine). AI copies each final answer and the working steps / explanation into the table — it does not correct them."
           >
             <div className="flex flex-wrap items-end gap-3 text-sm">
               <label className="block">
                 <span className="font-medium text-slate-700">Student</span>
                 <select
-                  value={photoStudent}
-                  onChange={(e) => setPhotoStudent(e.target.value)}
+                  value={docStudent}
+                  onChange={(e) => setDocStudent(e.target.value)}
                   disabled={reading}
                   className="mt-1 block w-80 rounded-lg border border-slate-300 px-3 py-2"
                 >
@@ -225,27 +189,27 @@ export default function AnswerEntryPage() {
                   ))}
                 </select>
               </label>
-              <PhotoButton onFiles={readPhoto} busy={reading} disabled={busy || !!pendingPhoto}>
-                Take / choose photo
-              </PhotoButton>
-              <Button variant="ghost" onClick={() => setPhotoOpen(false)} disabled={reading}>
+              <DocumentButton onFiles={readDocument} busy={reading} disabled={busy || !!pendingDoc}>
+                Choose file(s)
+              </DocumentButton>
+              <Button variant="ghost" onClick={() => setDocOpen(false)} disabled={reading}>
                 Close
               </Button>
             </div>
             <div className="mt-3 space-y-2">
-              <ErrorBox error={photoError} />
-              {pendingPhoto && (
+              <ErrorBox error={docError} />
+              {pendingDoc && (
                 <Notice tone="warn">
                   <p>
-                    {pendingPhoto.answers.length} answer(s) were read
-                    {pendingPhoto.name_on_paper ? ` (name on the paper: “${pendingPhoto.name_on_paper}”)` : ''}, but the student could not be
+                    {pendingDoc.answers.length} answer(s) were read
+                    {pendingDoc.name_on_paper ? ` (name on the paper: “${pendingDoc.name_on_paper}”)` : ''}, but the student could not be
                     recognized. Whose paper is this?
                   </p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <select
-                      aria-label="Student for the photo"
+                      aria-label="Student for the paper"
                       defaultValue=""
-                      onChange={(e) => e.target.value && applyPhotoAnswers(pendingPhoto, e.target.value)}
+                      onChange={(e) => e.target.value && applyDocumentAnswers(pendingDoc, e.target.value)}
                       className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900"
                     >
                       <option value="">Choose the student…</option>
@@ -255,15 +219,15 @@ export default function AnswerEntryPage() {
                         </option>
                       ))}
                     </select>
-                    <Button variant="ghost" onClick={() => setPendingPhoto(null)}>
+                    <Button variant="ghost" onClick={() => setPendingDoc(null)}>
                       Discard
                     </Button>
                   </div>
                 </Notice>
               )}
-              {photoLog.length > 0 && (
+              {docLog.length > 0 && (
                 <ul className="space-y-1 text-xs text-slate-600">
-                  {photoLog.map((l) => (
+                  {docLog.map((l) => (
                     <li key={l.id}>
                       <b className="text-slate-800">{l.student}</b>: {l.text}
                       {l.notes.map((n) => (
@@ -275,32 +239,6 @@ export default function AnswerEntryPage() {
                   ))}
                 </ul>
               )}
-            </div>
-          </Card>
-        )}
-        {pasteOpen && (
-          <Card title="Bulk paste" subtitle="Each line: student code ; question label ; answer ; reasoning (tab-separated spreadsheet rows are also accepted)">
-            <textarea
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              rows={6}
-              placeholder={'S011;Q2;4/10;I added the numerators and I also added the denominators.\nS011;Q3;2/6;1+1=2, 2+4=6'}
-              className="w-full rounded-lg border border-slate-300 p-3 font-mono text-sm"
-            />
-            {pasteErrors.length > 0 && (
-              <ul className="mt-2 text-xs text-red-700">
-                {pasteErrors.slice(0, 5).map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
-              </ul>
-            )}
-            <div className="mt-3 flex gap-2">
-              <Button onClick={applyPaste} disabled={!pasteText.trim()}>
-                Apply to table
-              </Button>
-              <Button variant="ghost" onClick={() => setPasteOpen(false)}>
-                Close
-              </Button>
             </div>
           </Card>
         )}
@@ -332,7 +270,8 @@ export default function AnswerEntryPage() {
             </thead>
             <tbody>
               {students.data?.map((s) => {
-                const open = expanded[s.id]
+                const hasRead = questions.some((q) => readKeys.has(key(s.id, q.id)))
+                const open = expanded[s.id] && hasRead
                 const reasonCount = questions.filter((q) => cells[key(s.id, q.id)]?.reasoning?.trim()).length
                 return (
                   <Fragment key={s.id}>
@@ -342,21 +281,29 @@ export default function AnswerEntryPage() {
                       </td>
                       {questions.map((q) => (
                         <td key={q.id} className="px-1 py-1.5">
-                          <input
-                            aria-label={`${s.student_code} ${q.label} answer`}
-                            value={cells[key(s.id, q.id)]?.answer ?? ''}
-                            onChange={(e) => update(s.id, q.id, 'answer', e.target.value)}
-                            className="w-full min-w-20 rounded-md border border-slate-300 px-2 py-1 font-mono text-sm focus:border-brand focus:outline-none"
-                          />
+                          {readKeys.has(key(s.id, q.id)) ? (
+                            <input
+                              aria-label={`${s.student_code} ${q.label} answer`}
+                              value={cells[key(s.id, q.id)]?.answer ?? ''}
+                              onChange={(e) => update(s.id, q.id, 'answer', e.target.value)}
+                              className="w-full min-w-20 rounded-md border border-slate-300 px-2 py-1 font-mono text-sm focus:border-brand focus:outline-none"
+                            />
+                          ) : (
+                            <span className="block min-w-20 px-2 py-1 text-slate-300" aria-label={`${s.student_code} ${q.label}: no answer`}>
+                              —
+                            </span>
+                          )}
                         </td>
                       ))}
                       <td className="py-1.5 pl-2 text-right">
-                        <button
-                          className="whitespace-nowrap text-xs font-medium text-brand hover:underline"
-                          onClick={() => setExpanded((e) => ({ ...e, [s.id]: !open }))}
-                        >
-                          {open ? 'Hide' : reasonCount ? `${reasonCount} reasoning` : '+ Add'}
-                        </button>
+                        {hasRead && (
+                          <button
+                            className="whitespace-nowrap text-xs font-medium text-brand hover:underline"
+                            onClick={() => setExpanded((e) => ({ ...e, [s.id]: !open }))}
+                          >
+                            {open ? 'Hide' : reasonCount ? `${reasonCount} reasoning` : 'Reasoning'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                     {open && (
@@ -364,13 +311,15 @@ export default function AnswerEntryPage() {
                         <td className="py-2 pr-3 align-top text-xs text-slate-500">Working step / reasoning</td>
                         {questions.map((q) => (
                           <td key={q.id} className="px-1 py-2 align-top">
-                            <textarea
-                              aria-label={`${s.student_code} ${q.label} reasoning`}
-                              rows={3}
-                              value={cells[key(s.id, q.id)]?.reasoning ?? ''}
-                              onChange={(e) => update(s.id, q.id, 'reasoning', e.target.value)}
-                              className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs"
-                            />
+                            {readKeys.has(key(s.id, q.id)) && (
+                              <textarea
+                                aria-label={`${s.student_code} ${q.label} reasoning`}
+                                rows={3}
+                                value={cells[key(s.id, q.id)]?.reasoning ?? ''}
+                                onChange={(e) => update(s.id, q.id, 'reasoning', e.target.value)}
+                                className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs"
+                              />
+                            )}
                           </td>
                         ))}
                         <td />

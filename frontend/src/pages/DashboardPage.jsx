@@ -13,7 +13,7 @@ import {
   Spinner,
   StatTile,
 } from '../components/ui'
-import { formatDate, pct } from '../utils/format'
+import { autoSlashClassName, formatDate, gradeFromClassName, pct } from '../utils/format'
 
 function assessmentState(a) {
   if (a.diagnosis_count > 0) return { label: 'Analyzed', cls: 'bg-blue-50 text-blue-800 ring-blue-200', to: `/assessments/${a.id}/diagnosis` }
@@ -87,12 +87,17 @@ function CreateClassForm({ onCreated }) {
         <input
           required
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            const next = autoSlashClassName(name, e.target.value)
+            setName(next)
+            const g = gradeFromClassName(next)
+            if (g) setGrade(g) // the grade follows the number written in the class name
+          }}
           placeholder="e.g. 7/B"
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
         <select value={grade} onChange={(e) => setGrade(e.target.value)} className="rounded-lg border border-slate-300 px-2 text-sm">
-          {[5, 6, 7, 8].map((g) => (
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((g) => (
             <option key={g} value={g}>
               Grade {g}
             </option>
