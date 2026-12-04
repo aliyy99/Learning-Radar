@@ -60,6 +60,47 @@ def _to_lines(boxes: list[_Box]) -> list[str]:
     return [" ".join(b.text for b in sorted(line, key=lambda b: b.x)).strip() for line in lines]
 
 
+def _run(engine, arr):
+    # Flags are passed every time: RapidOCR keeps per-call flags, so a cls-only call would otherwise stick.
+    with _run_lock:
+        result = engine(arr, use_det=True, use_cls=True, use_rec=True)
+    return list(zip(result.boxes, result.txts, result.scores)) if result.txts else []
+
+
+def _extent(pts) -> tuple[int, int, int, int]:
+    xs, ys = [int(p[0]) for p in pts], [int(p[1]) for p in pts]
+    return max(min(xs), 0), max(min(ys), 0), max(xs), max(ys)
+
+
+def _sideways(found) -> bool:
+    tall = chars = 0
+    for pts, text, _ in found:
+        if len(text) < 3:
+            continue
+        x0, y0, x1, y1 = _extent(pts)
+        chars += len(text)
+        if y1 - y0 > 1.5 * (x1 - x0):
+            tall += len(text)
+    return chars > 0 and tall > 0.5 * chars
+
+
+def _upside_down(engine, arr, found) -> bool:
+    # The recognizer garbles upside-down handwriting, but the line classifier still spots it reliably.
+    up = down = 0.0
+    for pts, _, _ in sorted((f for f in found if len(f[1]) >= 3), key=lambda f: -len(f[1]))[:15]:
+        x0, y0, x1, y1 = _extent(pts)
+        if y1 - y0 < 8 or x1 - x0 < y1 - y0:
+            continue
+        with _run_lock:
+            result = engine(arr[y0:y1, x0:x1].copy(), use_det=False, use_cls=True, use_rec=False)
+        for label, score in getattr(result, "cls_res", None) or []:
+            if label == "180":
+                down += score
+            else:
+                up += score
+    return down > up
+
+
 def image_to_text(image: bytes) -> str:
     import numpy as np
     from PIL import Image
@@ -71,12 +112,20 @@ def image_to_text(image: bytes) -> str:
     except Exception as exc:
         logger.exception("OCR engine could not be loaded: %s", exc)
         raise DocumentError("The OCR engine could not be loaded (the first run needs internet to download it).", 503) from None
-    with _run_lock:
-        result = engine(arr)
-    if not result.txts:
+    found = _run(engine, arr)
+    # Photos often arrive turned with no EXIF hint: sideways lines show up as tall boxes; after turning
+    # them level, the page may still be upside down.
+    if _sideways(found):
+        turned = np.ascontiguousarray(np.rot90(arr))
+        turned_found = _run(engine, turned)
+        if turned_found and not _sideways(turned_found):
+            arr, found = turned, turned_found
+    if found and _upside_down(engine, arr, found):
+        found = _run(engine, np.ascontiguousarray(np.rot90(arr, 2))) or found
+    if not found:
         return ""
     boxes = []
-    for pts, text in zip(result.boxes, result.txts):
+    for pts, text, _ in found:
         ys = [p[1] for p in pts]
         boxes.append(_Box(text, min(p[0] for p in pts), (min(ys) + max(ys)) / 2, max(ys) - min(ys)))
     return "\n".join(line for line in _to_lines(boxes) if line)
