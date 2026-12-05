@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import StudentAnswer
 from ..schemas import BulkAnswersIn, BulkAnswersOut
+from ..services.answer_store import write_answer
 from .assessments import get_assessment_or_404
 
 router = APIRouter(prefix="/api/answers", tags=["answers"])
@@ -39,13 +40,7 @@ def save_bulk(payload: BulkAnswersIn, db: Session = Depends(get_db)):
                 existing.pop(key)
                 removed += 1
             continue
-        if row is None:
-            row = StudentAnswer(student_id=item.student_id, question_id=item.question_id, is_correct=False)
-            db.add(row)
-            existing[key] = row
-        elif row.answer != answer:
-            row.is_correct = False  # the previous verdict no longer applies
-        row.answer, row.reasoning = answer, reasoning
+        existing[key] = write_answer(db, row, item.student_id, item.question_id, answer, reasoning)
         saved += 1
     db.commit()
     return BulkAnswersOut(assessment_id=a.id, saved=saved, removed=removed)

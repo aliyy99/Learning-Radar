@@ -3,7 +3,8 @@ from __future__ import annotations
 import io
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from . import handwriting
 from .documents import DocumentContent, DocumentError
@@ -43,22 +44,56 @@ def warm_up() -> None:
 
 
 @dataclass
+class Line:
+    text: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@dataclass
+class PageRead:
+    text: str
+    image: Any = None  # upright RGB array; None for pages that came with a text layer
+    lines: list[Line] = field(default_factory=list)
+
+
+@dataclass
 class _Box:
     text: str
-    x: float
-    y: float
-    h: float
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @property
+    def y(self) -> float:
+        return (self.y0 + self.y1) / 2
+
+    @property
+    def h(self) -> float:
+        return self.y1 - self.y0
 
 
-def _to_lines(boxes: list[_Box]) -> list[str]:
-    lines: list[list[_Box]] = []
+def _to_lines(boxes: list[_Box]) -> list[Line]:
+    groups: list[list[_Box]] = []
     for b in sorted(boxes, key=lambda b: b.y):
-        last = lines[-1] if lines else None
+        last = groups[-1] if groups else None
         if last and abs(b.y - sum(x.y for x in last) / len(last)) < 0.5 * max(b.h, last[0].h):
             last.append(b)
         else:
-            lines.append([b])
-    return [" ".join(b.text for b in sorted(line, key=lambda b: b.x)).strip() for line in lines]
+            groups.append([b])
+    lines = []
+    for group in groups:
+        group.sort(key=lambda b: b.x0)
+        text = " ".join(b.text for b in group).strip()
+        if text:
+            lines.append(Line(
+                text, min(b.x0 for b in group), min(b.y0 for b in group),
+                max(b.x1 for b in group), max(b.y1 for b in group),
+            ))
+    return lines
 
 
 def _run(engine, arr):
@@ -111,7 +146,7 @@ HANDWRITING_CONFIDENCE = 0.945
 
 
 def _read_image(image: bytes):
-    """Returns the OCR text, its confidence (0-1) and the page turned upright."""
+    """Returns the OCR text, its confidence (0-1), the page turned upright and its text lines."""
     import numpy as np
     from PIL import Image
 
@@ -136,24 +171,32 @@ def _read_image(image: bytes):
         if turned_found:
             arr, found = turned, turned_found
     if not found:
-        return "", 0.0, arr
+        return "", 0.0, arr, []
     boxes = []
     for pts, text, _ in found:
-        ys = [p[1] for p in pts]
-        boxes.append(_Box(text, min(p[0] for p in pts), (min(ys) + max(ys)) / 2, max(ys) - min(ys)))
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        boxes.append(_Box(text, min(xs), min(ys), max(xs), max(ys)))
     chars = sum(len(text) for _, text, _ in found)
     confidence = sum(score * len(text) for _, text, score in found) / chars if chars else 0.0
-    return "\n".join(line for line in _to_lines(boxes) if line), confidence, arr
+    lines = _to_lines(boxes)
+    return "\n".join(line.text for line in lines), confidence, arr, lines
 
 
-def page_texts(content: DocumentContent) -> list[str]:
-    texts = []
+def layout(image: bytes) -> tuple[Any, list[Line]]:
+    _, _, upright, lines = _read_image(image)
+    return upright, lines
+
+
+def read_pages(content: DocumentContent) -> list[PageRead]:
+    if content.reads is not None:
+        return content.reads
+    reads = []
     use_model = handwriting.enabled()
     for page in content.pages:
         if page.image is None:
-            texts.append(page.text)
+            reads.append(PageRead(page.text))
             continue
-        text, confidence, upright = _read_image(page.image)
+        text, confidence, upright, lines = _read_image(page.image)
         if use_model and confidence < HANDWRITING_CONFIDENCE:
             written = handwriting.transcribe(upright)
             if written is None:
@@ -164,5 +207,10 @@ def page_texts(content: DocumentContent) -> list[str]:
                 )
             elif written:
                 text = written
-        texts.append(text)
-    return texts
+        reads.append(PageRead(text, upright, lines))
+    content.reads = reads
+    return reads
+
+
+def page_texts(content: DocumentContent) -> list[str]:
+    return [r.text for r in read_pages(content)]

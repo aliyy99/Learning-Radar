@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from .config import get_settings
 from .database import init_db
-from .routes import answers, assessments, classes, dashboard, diagnosis, document_import, students
+from .routes import answer_sheets, answers, assessments, classes, dashboard, diagnosis, document_import, students
 from .services import handwriting, ocr
 from .services.engines import engine_status
 
@@ -42,7 +42,7 @@ async def unhandled_error(request: Request, exc: Exception):
 
 for r in (
     classes.router, students.router, assessments.router, answers.router, diagnosis.router, dashboard.router,
-    document_import.router,
+    document_import.router, answer_sheets.router,
 ):
     app.include_router(r)
 

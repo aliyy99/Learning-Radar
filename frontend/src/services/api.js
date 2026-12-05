@@ -45,12 +45,15 @@ export const api = {
   listAssessments: (classId) => request('/assessments', { params: { class_id: classId } }),
   createAssessment: (payload) => request('/assessments', { method: 'POST', body: payload }),
   getAssessment: (id) => request(`/assessments/${id}`),
+  deleteAssessment: (id) => request(`/assessments/${id}`, { method: 'DELETE' }),
   getAnswers: (id) => request(`/assessments/${id}/answers`),
-  saveAnswers: (assessmentId, answers) =>
-    request('/answers/bulk', { method: 'POST', body: { assessment_id: assessmentId, answers } }),
   questionsFromDocument: (payload) => request('/document-import/questions', { method: 'POST', body: payload }),
   answersFromDocument: (assessmentId, payload) =>
     request(`/assessments/${assessmentId}/document-answers`, { method: 'POST', body: payload }),
+  listAnswerSheets: (assessmentId) => request(`/assessments/${assessmentId}/answer-sheets`),
+  assignAnswerSheet: (sheetId, studentId) =>
+    request(`/answer-sheets/${sheetId}/assign`, { method: 'POST', body: { student_id: studentId } }),
+  deleteAnswerSheet: (sheetId) => request(`/answer-sheets/${sheetId}`, { method: 'DELETE' }),
   runDiagnosis: (id) => request(`/diagnosis/${id}`, { method: 'POST' }),
   getDiagnoses: (id, studentId) => request(`/diagnosis/${id}`, { params: { student_id: studentId } }),
   getDashboard: (id) => request(`/dashboard/${id}`),

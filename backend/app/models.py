@@ -42,6 +42,9 @@ class Student(Base):
     diagnoses: Mapped[list["Diagnosis"]] = relationship(
         back_populates="student", cascade="all, delete-orphan"
     )
+    answer_sheets: Mapped[list["AnswerSheet"]] = relationship(
+        back_populates="student", cascade="all, delete-orphan"
+    )
 
 
 class Assessment(Base):
@@ -60,6 +63,9 @@ class Assessment(Base):
     )
     categories: Mapped[list["ErrorCategory"]] = relationship(
         back_populates="assessment", cascade="all, delete-orphan", order_by="ErrorCategory.id"
+    )
+    answer_sheets: Mapped[list["AnswerSheet"]] = relationship(
+        back_populates="assessment", cascade="all, delete-orphan"
     )
 
 
@@ -80,6 +86,9 @@ class Question(Base):
     diagnoses: Mapped[list["Diagnosis"]] = relationship(
         back_populates="question", cascade="all, delete-orphan"
     )
+    crops: Mapped[list["SolutionCrop"]] = relationship(
+        back_populates="question", cascade="all, delete-orphan"
+    )
 
 
 class StudentAnswer(Base):
@@ -96,6 +105,60 @@ class StudentAnswer(Base):
 
     student: Mapped[Student] = relationship(back_populates="answers")
     question: Mapped[Question] = relationship(back_populates="answers")
+
+
+class AnswerSheet(Base):
+    __tablename__ = "answer_sheets"
+    # Ids name the folder and the image URLs, so they must never be reused after a delete.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("assessments.id"))
+    student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True)
+    name_on_paper: Mapped[str] = mapped_column(String(200), default="")
+    # [{question_id, answer, reasoning}] as read, written to student_answers once the student is known
+    extracted: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    assessment: Mapped[Assessment] = relationship(back_populates="answer_sheets")
+    student: Mapped[Student | None] = relationship(back_populates="answer_sheets")
+    pages: Mapped[list["AnswerSheetPage"]] = relationship(
+        back_populates="sheet", cascade="all, delete-orphan", order_by="AnswerSheetPage.index"
+    )
+    crops: Mapped[list["SolutionCrop"]] = relationship(
+        back_populates="sheet", cascade="all, delete-orphan", order_by="SolutionCrop.seq"
+    )
+
+
+class AnswerSheetPage(Base):
+    __tablename__ = "answer_sheet_pages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("answer_sheets.id"))
+    index: Mapped[int] = mapped_column(Integer)
+    path: Mapped[str | None] = mapped_column(String(100), nullable=True)  # None: the page had no picture (e.g. Word)
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+
+    sheet: Mapped[AnswerSheet] = relationship(back_populates="pages")
+
+
+class SolutionCrop(Base):
+    __tablename__ = "solution_crops"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("answer_sheets.id"))
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"))
+    page_index: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    top: Mapped[int] = mapped_column(Integer)
+    bottom: Mapped[int] = mapped_column(Integer)
+    path: Mapped[str] = mapped_column(String(100))
+    method: Mapped[str] = mapped_column(String(10))
+
+    sheet: Mapped[AnswerSheet] = relationship(back_populates="crops")
+    question: Mapped[Question] = relationship(back_populates="crops")
 
 
 class Diagnosis(Base):

@@ -7,6 +7,7 @@ import {
   Button,
   ButtonLink,
   Card,
+  DeleteAssessmentButton,
   EmptyState,
   ErrorBox,
   PageHeader,
@@ -116,6 +117,7 @@ export default function DashboardPage() {
   const classes = useApi(() => api.listClasses(), [])
   const assessments = useApi(() => api.listAssessments(), [])
   const health = useApi(() => api.health(), [])
+  const [deleteError, setDeleteError] = useState(null)
   const latestAnalyzed = assessments.data?.find((a) => a.diagnosis_count > 0)
   const notReady = Object.values(health.data?.engines ?? {}).filter((e) => !e.ready)
 
@@ -171,6 +173,7 @@ export default function DashboardPage() {
 
         <Card title="Previous assessments" className="lg:col-span-3">
           <ErrorBox error={assessments.error} onRetry={assessments.reload} />
+          <ErrorBox error={deleteError} />
           {assessments.data?.length === 0 && (
             <EmptyState title="No assessments created yet" action={<ButtonLink to="/assessments/new">Create assessment</ButtonLink>} />
           )}
@@ -202,10 +205,19 @@ export default function DashboardPage() {
                         <td className="py-3 pr-4">
                           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ${st.cls}`}>{st.label}</span>
                         </td>
-                        <td className="py-3 text-right">
+                        <td className="whitespace-nowrap py-3 text-right">
                           <Link to={st.to} className="text-sm font-medium text-brand hover:underline">
                             Open →
                           </Link>
+                          <DeleteAssessmentButton
+                            assessment={a}
+                            className="ml-4"
+                            onError={setDeleteError}
+                            onDeleted={() => {
+                              setDeleteError(null)
+                              assessments.reload()
+                            }}
+                          />
                         </td>
                       </tr>
                     )

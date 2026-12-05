@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, ButtonLink, Card, DocumentButton, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { Button, ButtonLink, Card, DeleteAssessmentButton, DocumentButton, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
 import { prepareDocuments } from '../utils/documents'
 import { autoSlashClassName, formatDate, gradeFromClassName } from '../utils/format'
 
@@ -405,6 +405,15 @@ export default function ClassPage() {
                   {a.diagnosis_count > 0 && (
                     <Link className="text-brand hover:underline" to={`/assessments/${a.id}/diagnosis`}>Learning map</Link>
                   )}
+                  <DeleteAssessmentButton
+                    assessment={a}
+                    className="ml-auto"
+                    onError={setDeleteError}
+                    onDeleted={() => {
+                      setDeleteError(null)
+                      assessments.reload()
+                    }}
+                  />
                 </div>
               </li>
             ))}

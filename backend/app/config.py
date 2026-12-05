@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'learning_radar.db').as_posix()}"
+    answer_sheet_dir: str = str(BACKEND_DIR / "data" / "answer_sheets")
 
     frontend_origin: str = "http://localhost:5173"
 

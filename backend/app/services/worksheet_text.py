@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_NUMBERED = re.compile(r"^\s*\(?\s*(?:s\s*)?(\d{1,2})\s*[.)\-:](?![\d/])\s*(.*)$", re.I)
+# "1)12+7" is question 1 (OCR often drops the space), but "1.5", "1-2" and "1:3" are numbers, not questions.
+_NUMBERED = re.compile(r"^\s*\(?\s*(?:s\s*)?(\d{1,2})\s*(?:\)|[.\-:](?![\d/]))\s*(.*)$", re.I)
 _SORU = re.compile(r"^\s*(?:soru|question)\s*(\d{1,2})\b\s*[.):\-]?\s*(.*)$", re.I)
 _SORU_BARE = re.compile(r"^\s*(?:soru|question)\s*[:.\-]\s*(.*)$", re.I)
 _KEY_HEADER = re.compile(r"^\s*(?:cevap\s*anahtar[ıi]|cevaplar|yan[ıi]tlar|answer\s*key|answers)\b\s*:?\s*(.*)$", re.I)
@@ -34,12 +35,17 @@ class Segmented:
     answer_key: dict[int, str]
 
 
-def _question_start(line: str, last: int | None) -> tuple[int, str] | None:
+def question_start(line: str, last: int | None) -> tuple[int, str] | None:
     m = _SORU.match(line) or _NUMBERED.match(line)
     if m:
         return int(m.group(1)), m.group(2).strip()
     m = _SORU_BARE.match(line)
     return ((last or 0) + 1, m.group(1).strip()) if m else None
+
+
+def follows(number: int, last: int | None) -> bool:
+    # Numbers must go up (a skipped one is tolerated): "3." inside question 5 is data, not a new question.
+    return number <= 3 if last is None else last < number <= last + 2
 
 
 def segment(text: str) -> Segmented:
@@ -60,9 +66,8 @@ def segment(text: str) -> Segmented:
             key_lines.append(key.group(1))
             continue
         last = blocks[-1].number if blocks else None
-        start = _question_start(line, last)
-        # Numbers must go up (a skipped one is tolerated): "3." inside question 5 is data, not a new question.
-        if start and (last is None and start[0] <= 3 or last is not None and last < start[0] <= last + 2):
+        start = question_start(line, last)
+        if start and follows(start[0], last):
             blocks.append(Block(start[0], [start[1]] if start[1] else []))
         elif blocks:
             blocks[-1].lines.append(line)

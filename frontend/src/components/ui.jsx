@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { api } from '../services/api'
 import { statusInfo } from '../utils/format'
 
 export function Card({ title, subtitle, actions, children, className = '' }) {
@@ -175,6 +177,38 @@ export function DocumentIcon({ className = 'h-4 w-4' }) {
       <path d="M14 3v5h5" />
       <path d="M12 12v6M9 15h6" />
     </svg>
+  )
+}
+
+export function DeleteAssessmentButton({ assessment, onDeleted, onError, className = '' }) {
+  const [busy, setBusy] = useState(false)
+
+  async function remove() {
+    const ok = window.confirm(
+      `Delete assessment #${assessment.id} ${assessment.title}?\n\nIts questions, ${assessment.answer_count} answer(s), ` +
+        'uploaded student papers and analysis results are deleted too. This cannot be undone.',
+    )
+    if (!ok) return
+    setBusy(true)
+    try {
+      await api.deleteAssessment(assessment.id)
+      onDeleted()
+    } catch (err) {
+      onError?.(err)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={remove}
+      disabled={busy}
+      aria-label={`Delete assessment #${assessment.id}`}
+      className={`text-sm font-medium text-red-700 hover:underline disabled:text-slate-400 ${className}`}
+    >
+      {busy ? 'Deleting…' : 'Delete'}
+    </button>
   )
 }
 

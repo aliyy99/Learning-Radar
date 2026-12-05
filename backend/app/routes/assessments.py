@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -83,6 +83,13 @@ def post_assessment(payload: AssessmentCreate, db: Session = Depends(get_db)):
 @router.get("/assessments/{assessment_id}", response_model=AssessmentOut)
 def get_assessment(assessment_id: int, db: Session = Depends(get_db)):
     return assessment_out(db, get_assessment_or_404(db, assessment_id))
+
+
+@router.delete("/assessments/{assessment_id}", status_code=204)
+def delete_assessment(assessment_id: int, db: Session = Depends(get_db)):
+    db.delete(get_assessment_or_404(db, assessment_id))
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/assessments/{assessment_id}/answers", response_model=list[AnswerOut])

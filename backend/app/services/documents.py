@@ -46,21 +46,24 @@ class UploadedDocument:
 class Page:
     text: str = ""
     image: bytes | None = None  # PNG; set only when the page has no text layer and must be OCR'd
+    preview: bytes | None = None  # PNG render of a text-layer PDF page, only when previews were asked for
 
 
 @dataclass
 class DocumentContent:
     pages: list[Page] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    keep_previews: bool = False
+    reads: list | None = field(default=None, repr=False)  # cache of ocr.read_pages
 
     @property
     def image_pages(self) -> int:
         return sum(1 for p in self.pages if p.image is not None)
 
-    def add_text(self, text: str) -> None:
+    def add_text(self, text: str, preview: bytes | None = None) -> None:
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
         if text:
-            self.pages.append(Page(text=text))
+            self.pages.append(Page(text=text, preview=preview))
 
     def add_image(self, image: bytes, label: str) -> bool:
         if self.image_pages >= MAX_IMAGE_PAGES:
@@ -165,11 +168,12 @@ def _read_pdf(data: bytes, out: DocumentContent, label: str) -> None:
                 textpage = page.get_textpage()
                 text = textpage.get_text_range().replace("\r\n", "\n").strip()
                 textpage.close()
+                width, height = page.get_size()
+                scale = min(4.0, IMAGE_LONG_SIDE / max(width, height, 1))
                 if len(re.sub(r"\s", "", text)) >= MIN_PAGE_TEXT_CHARS:
-                    out.add_text(text)
+                    preview = _encode_pil(page.render(scale=scale).to_pil()) if out.keep_previews else None
+                    out.add_text(text, preview)
                 else:
-                    width, height = page.get_size()
-                    scale = min(4.0, IMAGE_LONG_SIDE / max(width, height, 1))
                     out.add_image(_encode_pil(page.render(scale=scale).to_pil()), label)
             finally:
                 page.close()
@@ -471,8 +475,8 @@ def _read_one(doc: UploadedDocument, out: DocumentContent) -> None:
     out.add_text(text)
 
 
-def read_documents(docs: list[UploadedDocument]) -> DocumentContent:
-    out = DocumentContent()
+def read_documents(docs: list[UploadedDocument], keep_previews: bool = False) -> DocumentContent:
+    out = DocumentContent(keep_previews=keep_previews)
     for doc in docs:
         _read_one(doc, out)
     budget = MAX_TEXT_CHARS

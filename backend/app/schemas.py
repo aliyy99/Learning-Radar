@@ -173,12 +173,46 @@ class DocumentAnswerOut(BaseModel):
 
 class AnswerDocumentOut(BaseModel):
     assessment_id: int
+    sheet_id: int
     student_id: int | None
     student_detected: bool = False
     name_on_paper: str = ""
     answers: list[DocumentAnswerOut]
     notes: list[str] = []
     model: str | None = None
+
+
+class SheetPageOut(BaseModel):
+    index: int
+    url: str | None
+
+
+class SolutionCropOut(BaseModel):
+    id: int
+    url: str
+    page_index: int
+    # ocr | model: the solution's own area; page: the area was not found, so the whole page; single: one-question assessment
+    method: str
+
+
+class SheetSolutionOut(BaseModel):
+    question_id: int
+    label: str
+    crops: list[SolutionCropOut]
+
+
+class AnswerSheetOut(BaseModel):
+    id: int
+    student_id: int | None
+    name_on_paper: str
+    answer_count: int
+    created_at: datetime
+    pages: list[SheetPageOut]
+    solutions: list[SheetSolutionOut]
+
+
+class SheetAssignIn(BaseModel):
+    student_id: int
 
 
 class StudentImportIn(BaseModel):
