@@ -5,6 +5,7 @@ import logging
 import threading
 from dataclasses import dataclass
 
+from . import handwriting
 from .documents import DocumentContent, DocumentError
 
 logger = logging.getLogger(__name__)
@@ -85,23 +86,32 @@ def _sideways(found) -> bool:
 
 
 def _upside_down(engine, arr, found) -> bool:
-    # The recognizer garbles upside-down handwriting, but the line classifier still spots it reliably.
+    # The recognizer garbles upside-down handwriting, but the line classifier still spots it. Single votes
+    # are noisy (grid paper and logos fool it), so only confident votes count, weighted by line length.
     up = down = 0.0
-    for pts, _, _ in sorted((f for f in found if len(f[1]) >= 3), key=lambda f: -len(f[1]))[:15]:
+    for pts, text, _ in sorted((f for f in found if len(f[1]) >= 3), key=lambda f: -len(f[1]))[:15]:
         x0, y0, x1, y1 = _extent(pts)
         if y1 - y0 < 8 or x1 - x0 < y1 - y0:
             continue
         with _run_lock:
             result = engine(arr[y0:y1, x0:x1].copy(), use_det=False, use_cls=True, use_rec=False)
         for label, score in getattr(result, "cls_res", None) or []:
+            if score < 0.9:
+                continue
             if label == "180":
-                down += score
+                down += score * len(text)
             else:
-                up += score
+                up += score * len(text)
     return down > up
 
 
-def image_to_text(image: bytes) -> str:
+# Measured on this project's samples: printed pages (clean, scanned or photographed) score 0.96-0.997,
+# handwriting 0.91-0.93. Neat handwriting above the line is read well enough by OCR anyway.
+HANDWRITING_CONFIDENCE = 0.945
+
+
+def _read_image(image: bytes):
+    """Returns the OCR text, its confidence (0-1) and the page turned upright."""
     import numpy as np
     from PIL import Image
 
@@ -121,18 +131,38 @@ def image_to_text(image: bytes) -> str:
         if turned_found and not _sideways(turned_found):
             arr, found = turned, turned_found
     if found and _upside_down(engine, arr, found):
-        found = _run(engine, np.ascontiguousarray(np.rot90(arr, 2))) or found
+        turned = np.ascontiguousarray(np.rot90(arr, 2))
+        turned_found = _run(engine, turned)
+        if turned_found:
+            arr, found = turned, turned_found
     if not found:
-        return ""
+        return "", 0.0, arr
     boxes = []
     for pts, text, _ in found:
         ys = [p[1] for p in pts]
         boxes.append(_Box(text, min(p[0] for p in pts), (min(ys) + max(ys)) / 2, max(ys) - min(ys)))
-    return "\n".join(line for line in _to_lines(boxes) if line)
+    chars = sum(len(text) for _, text, _ in found)
+    confidence = sum(score * len(text) for _, text, score in found) / chars if chars else 0.0
+    return "\n".join(line for line in _to_lines(boxes) if line), confidence, arr
 
 
 def page_texts(content: DocumentContent) -> list[str]:
     texts = []
+    use_model = handwriting.enabled()
     for page in content.pages:
-        texts.append(page.text if page.image is None else image_to_text(page.image))
+        if page.image is None:
+            texts.append(page.text)
+            continue
+        text, confidence, upright = _read_image(page.image)
+        if use_model and confidence < HANDWRITING_CONFIDENCE:
+            written = handwriting.transcribe(upright)
+            if written is None:
+                use_model = False
+                content.notes.append(
+                    "The handwriting model (Ollama) is not running, so handwriting was read with basic OCR; "
+                    "start Ollama for better results."
+                )
+            elif written:
+                text = written
+        texts.append(text)
     return texts

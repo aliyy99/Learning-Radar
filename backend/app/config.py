@@ -15,6 +15,13 @@ class Settings(BaseSettings):
 
     frontend_origin: str = "http://localhost:5173"
 
+    ollama_url: str = "http://localhost:11434"
+    # Empty turns the handwriting model off; photos are then read with OCR only.
+    handwriting_model: str = "gemma3:4b"
+    # Loading the model takes ~15 s, so by default it stays in memory ("-1"); e.g. "30m" frees the RAM sooner.
+    handwriting_keep_alive: str = "-1"
+    handwriting_timeout_seconds: float = 120
+
 
 @lru_cache
 def get_settings() -> Settings:

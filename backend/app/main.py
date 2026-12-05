@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .database import init_db
 from .routes import answers, assessments, classes, dashboard, diagnosis, document_import, students
-from .services import ocr
+from .services import handwriting, ocr
 from .services.engines import engine_status
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -20,6 +20,7 @@ logger = logging.getLogger("learning_radar")
 async def lifespan(app: FastAPI):
     init_db()
     threading.Thread(target=ocr.warm_up, daemon=True).start()
+    threading.Thread(target=handwriting.warm_up, daemon=True).start()
     yield
 
 
