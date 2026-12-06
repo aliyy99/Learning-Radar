@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
+import { useAnalysisJob } from '../hooks/useAnalysisJob'
 import {
   AnalysisModeBadge,
+  AnalysisProgress,
   Button,
   ButtonLink,
   Card,
@@ -164,23 +166,14 @@ function StudentMatrix({ data, assessmentId }) {
 export default function DiagnosisDashboardPage() {
   const { assessmentId } = useParams()
   const dash = useApi(() => api.getDashboard(assessmentId), [assessmentId])
-  const [running, setRunning] = useState(false)
-  const [runError, setRunError] = useState(null)
   const location = useLocation()
   const [runInfo, setRunInfo] = useState(location.state?.runInfo ?? null)
-
-  async function run() {
-    setRunning(true)
-    setRunError(null)
-    try {
-      setRunInfo(await api.runDiagnosis(assessmentId))
-      await dash.reload()
-    } catch (err) {
-      setRunError(err)
-    } finally {
-      setRunning(false)
-    }
-  }
+  const analysis = useAnalysisJob(assessmentId, (result) => {
+    setRunInfo(result)
+    dash.reload()
+  })
+  const running = analysis.running
+  const run = analysis.start
 
   if (dash.loading && !dash.data) return <Spinner label="Preparing learning map…" />
   if (dash.error) return <ErrorBox error={dash.error} onRetry={dash.reload} />
@@ -196,7 +189,7 @@ export default function DiagnosisDashboardPage() {
         actions={
           <>
             <ButtonLink to={`/assessments/${assessmentId}/answers`} variant="secondary">
-              Edit answers
+              Student papers
             </ButtonLink>
             <Button variant="secondary" onClick={run} disabled={running}>
               {running ? 'Analyzing…' : d.has_results ? '↻ Re-run analysis' : 'Start Analysis'}
@@ -206,7 +199,8 @@ export default function DiagnosisDashboardPage() {
         }
       />
       <div className="mb-4 space-y-2">
-        <ErrorBox error={runError} />
+        <ErrorBox error={analysis.error} />
+        <AnalysisProgress job={analysis.job} />
         {runInfo && (
           <div className="text-xs text-slate-500">
             <p>
@@ -230,18 +224,18 @@ export default function DiagnosisDashboardPage() {
         <EmptyState
           title="This assessment has not been analyzed yet"
           action={
-            s.students_with_answers > 0 ? (
+            s.students_with_papers > 0 || s.students_with_answers > 0 ? (
               <Button onClick={run} disabled={running}>
                 Start Analysis
               </Button>
             ) : (
-              <ButtonLink to={`/assessments/${assessmentId}/answers`}>Enter answers first</ButtonLink>
+              <ButtonLink to={`/assessments/${assessmentId}/answers`}>Upload papers first</ButtonLink>
             )
           }
         >
-          {s.students_with_answers > 0
-            ? `Answers are saved for ${s.students_with_answers} students. Run the AI analysis to see possible misconceptions.`
-            : 'Student answers are required for the analysis.'}
+          {s.students_with_papers > 0 || s.students_with_answers > 0
+            ? `Papers are saved for ${Math.max(s.students_with_papers, s.students_with_answers)} students. Run the analysis to see where each student went wrong.`
+            : "Upload the students' papers first."}
         </EmptyState>
       ) : (
         <div className="space-y-6">
@@ -261,7 +255,7 @@ export default function DiagnosisDashboardPage() {
           <div className="grid gap-6 xl:grid-cols-5">
             <Card
               title="Misconception distribution"
-              subtitle="Error categories created by AI from this class's answers; number of students by evidence strength (each student is counted once per category)"
+              subtitle="Kinds of mistakes the AI found in this class's answers; number of students by evidence strength (each student is counted once per category)"
               className="xl:col-span-3"
             >
               <MisconceptionChart distribution={d.distribution} unclear={s.students_unclear} />

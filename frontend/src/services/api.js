@@ -55,6 +55,7 @@ export const api = {
     request(`/answer-sheets/${sheetId}/assign`, { method: 'POST', body: { student_id: studentId } }),
   deleteAnswerSheet: (sheetId) => request(`/answer-sheets/${sheetId}`, { method: 'DELETE' }),
   runDiagnosis: (id) => request(`/diagnosis/${id}`, { method: 'POST' }),
+  getDiagnosisJob: (id) => request(`/diagnosis/${id}/job`),
   getDiagnoses: (id, studentId) => request(`/diagnosis/${id}`, { params: { student_id: studentId } }),
   getDashboard: (id) => request(`/dashboard/${id}`),
 }

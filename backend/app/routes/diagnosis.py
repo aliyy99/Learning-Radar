@@ -5,23 +5,28 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Diagnosis, StudentAnswer
 from ..schemas import DiagnosisOut
-from ..services.diagnosis_engine import AnalysisFailedError, AnalyzerUnavailableError, run_assessment_diagnosis
+from ..services import analysis_jobs
 from .assessments import get_assessment_or_404
 
 router = APIRouter(prefix="/api/diagnosis", tags=["diagnosis"])
 
 
-@router.post("/{assessment_id}")
+@router.post("/{assessment_id}", status_code=202)
 def start_diagnosis(assessment_id: int, db: Session = Depends(get_db)):
     a = get_assessment_or_404(db, assessment_id)
     q_ids = [q.id for q in a.questions]
+    has_papers = any(s.student_id is not None for s in a.answer_sheets)
     has_answers = db.scalar(select(StudentAnswer.id).where(StudentAnswer.question_id.in_(q_ids)).limit(1))
-    if not has_answers:
-        raise HTTPException(400, "Save student answers before running the analysis")
-    try:
-        return run_assessment_diagnosis(db, a)
-    except (AnalyzerUnavailableError, AnalysisFailedError) as exc:
-        raise HTTPException(503, str(exc)) from exc
+    if not (has_papers or has_answers):
+        raise HTTPException(400, "Upload the students' papers before running the analysis")
+    return analysis_jobs.start(a.id).as_dict()
+
+
+@router.get("/{assessment_id}/job")
+def diagnosis_job(assessment_id: int):
+    """The running or last analysis since the server started; null when there is none."""
+    job = analysis_jobs.get(assessment_id)
+    return job.as_dict() if job else None
 
 
 @router.get("/{assessment_id}", response_model=list[DiagnosisOut])

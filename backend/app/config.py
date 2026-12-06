@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     # Loading the model takes ~15 s, so by default it stays in memory ("-1"); e.g. "30m" frees the RAM sooner.
     handwriting_keep_alive: str = "-1"
     handwriting_timeout_seconds: float = 120
+    # Solutions OCR reads with less confidence than this are read again by the handwriting model (~45 s each on CPU).
+    handwriting_fallback_confidence: float = 0.85
+
+    # Names the kinds of mistakes and writes the activities; empty key means the local model does it.
+    # Free-tier requests may be used by Google to improve its products.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_fallback_model: str = "gemini-3.8-flash"
+    gemini_timeout_seconds: float = 180
 
 
 @lru_cache

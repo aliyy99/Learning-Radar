@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../hooks/useApi'
-import { Button, Card, DocumentButton, DocumentIcon, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
+import { useAnalysisJob } from '../hooks/useAnalysisJob'
+import { AnalysisProgress, Button, Card, DocumentButton, DocumentIcon, ErrorBox, Notice, PageHeader, Spinner } from '../components/ui'
 import SolutionPreview, { isWholePage, solutionOf } from '../components/SolutionPreview'
 import { prepareDocuments } from '../utils/documents'
 
@@ -25,10 +26,8 @@ export default function AnswerEntryPage() {
   const students = useApi(() => (classId ? api.listStudents(classId) : Promise.resolve(null)), [classId])
 
   const [sheets, setSheets] = useState([])
-  const [answerCount, setAnswerCount] = useState(0)
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
-  const [busy, setBusy] = useState(false)
   const [docOpen, setDocOpen] = useState(true)
   const [docStudent, setDocStudent] = useState('') // '' = none chosen; the paper then waits for a student
   const [reading, setReading] = useState(false)
@@ -38,10 +37,14 @@ export default function AnswerEntryPage() {
 
   const questions = assessment.data?.questions ?? []
 
+  const analysis = useAnalysisJob(assessmentId, (runInfo) =>
+    navigate(`/assessments/${assessmentId}/diagnosis`, { state: { runInfo } }),
+  )
+  const busy = analysis.running
+
   const reload = useCallback(async () => {
-    const [list, answers] = await Promise.all([api.listAnswerSheets(assessmentId), api.getAnswers(assessmentId)])
+    const list = await api.listAnswerSheets(assessmentId)
     setSheets(list)
-    setAnswerCount(answers.length)
     return list
   }, [assessmentId])
 
@@ -128,19 +131,6 @@ export default function AnswerEntryPage() {
     }
   }
 
-  async function onAnalyze() {
-    setBusy(true)
-    setError(null)
-    try {
-      setStatus({ tone: 'info', text: 'Analyzing every answer…' })
-      const runInfo = await api.runDiagnosis(assessmentId)
-      navigate(`/assessments/${assessmentId}/diagnosis`, { state: { runInfo } })
-    } catch (err) {
-      setError(err)
-      setBusy(false)
-    }
-  }
-
   if (assessment.loading || (classId && students.loading)) return <Spinner />
   if (assessment.error) return <ErrorBox error={assessment.error} />
 
@@ -181,8 +171,8 @@ export default function AnswerEntryPage() {
               <DocumentIcon />
               Add paper
             </Button>
-            <Button onClick={onAnalyze} disabled={busy || reading || answerCount === 0}>
-              {busy ? 'Working…' : 'Start Analysis →'}
+            <Button onClick={analysis.start} disabled={busy || reading || sheetByStudent.size === 0}>
+              {busy ? 'Analyzing…' : 'Start Analysis →'}
             </Button>
           </>
         }
@@ -190,7 +180,8 @@ export default function AnswerEntryPage() {
 
       <div className="mb-4 space-y-3">
         {status && <Notice tone={status.tone}>{status.text}</Notice>}
-        <ErrorBox error={error} />
+        <ErrorBox error={error ?? analysis.error} />
+        <AnalysisProgress job={analysis.job} />
         {docOpen && (
           <Card
             title="Upload a student's paper"

@@ -108,11 +108,42 @@ export function AnalysisModeBadge() {
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-800 ring-1 ring-violet-200"
-      title="Every answer was analyzed by AI; the error categories were created by AI from this class's answers."
+      title="Each solution was read from the paper and judged by a local AI model (Gemma 3); the kinds of mistakes were found from this class's answers."
     >
       <span aria-hidden>✦</span>
       AI analysis
     </span>
+  )
+}
+
+export function AnalysisProgress({ job }) {
+  if (!job || (job.state !== 'queued' && job.state !== 'running')) return null
+  const label =
+    job.state === 'queued'
+      ? 'Waiting for another analysis to finish…'
+      : job.phase === 'reading'
+        ? 'Reading the solutions on the papers'
+        : job.phase === 'grouping'
+          ? 'Grouping the mistakes and writing activities'
+          : 'Checking the answers'
+  const p = job.total ? Math.round((100 * job.done) / job.total) : 0
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900" role="status">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-300 border-t-brand" />
+          {label}
+        </span>
+        {job.total > 0 && job.phase !== 'grouping' && (
+          <span className="tabular-nums text-xs">
+            {job.done} / {job.total}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100">
+        <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${p}%` }} />
+      </div>
+    </div>
   )
 }
 

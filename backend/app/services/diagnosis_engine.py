@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Assessment, Diagnosis, ErrorCategory, StudentAnswer
 from . import statuses as st
-from .contracts import AnswerItem, AnswerVerdict, NewCategory, QuestionAnalysisRequest
+from .contracts import AnalyzerError, AnswerItem, AnswerVerdict, Mistake, NewCategory, QuestionAnalysisRequest
 from .engines import AnswerAnalyzer, get_answer_analyzer
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class ItemDiagnosis:
     recommendation: str
     source: str = SOURCE_ANALYZED
     signals: list[str] = field(default_factory=list)
+    final_answer: str = ""
 
 
 @dataclass
@@ -141,7 +143,7 @@ def _failed_item(inp: DiagnosisInput) -> ItemDiagnosis:
     )
 
 
-def _analyzed_item(inp: DiagnosisInput, d: AnswerVerdict, code: str | None) -> ItemDiagnosis:
+def _analyzed_item(inp: DiagnosisInput, d: AnswerVerdict, code: str | None, grouped_later: bool = False) -> ItemDiagnosis:
     status = d.status
     if d.is_correct and status == st.LIKELY:
         status = st.FOLLOWUP  # a correct answer is never a definite misconception, at most "correct by luck"
@@ -149,7 +151,7 @@ def _analyzed_item(inp: DiagnosisInput, d: AnswerVerdict, code: str | None) -> I
         status = st.FOLLOWUP  # a wrong answer cannot be "no issue"
     if status in (st.NO_ISSUE, st.UNKNOWN):
         code = None
-    elif status == st.LIKELY and code is None:
+    elif status == st.LIKELY and code is None and not grouped_later:
         status = st.FOLLOWUP  # a likely misconception without a category is not actionable
     signals = []
     if d.is_correct and status != st.NO_ISSUE:
@@ -163,7 +165,7 @@ def _analyzed_item(inp: DiagnosisInput, d: AnswerVerdict, code: str | None) -> I
         is_correct=d.is_correct, status=status, misconception_code=code, confidence=round(d.confidence, 2),
         evidence=d.evidence.strip(), explanation=d.explanation.strip(),
         recommendation=d.recommended_intervention.strip() or default_rec,
-        source=SOURCE_ANALYZED, signals=signals,
+        source=SOURCE_ANALYZED, signals=signals, final_answer=d.final_answer.strip(),
     )
 
 
@@ -191,19 +193,59 @@ def aggregate_patterns(items: list[ItemDiagnosis]) -> None:
                     g.signals.append("CROSS_QUESTION_PATTERN")
 
 
+def _group_mistakes(
+    analyzer, inputs: list[DiagnosisInput], result: dict[int, ItemDiagnosis], categories: dict[str, Category],
+    context, notes, phase,
+) -> None:
+    """Lets the analyzer name the kinds of mistakes once every answer is judged, across all questions."""
+    wrong = [
+        Mistake(i, inputs[i].question_label, inputs[i].question_text, inputs[i].correct_answer, it.explanation, it.evidence)
+        for i, it in sorted(result.items())
+        if it.source == SOURCE_ANALYZED and it.is_correct is False
+    ]
+    codes: dict[int, str] = {}
+    new: list[NewCategory] = []
+    if wrong:
+        if phase:
+            phase("grouping")
+        try:
+            new, codes = analyzer.categorize(wrong, context, notes)
+        except Exception as exc:
+            logger.exception("Grouping the mistakes failed (%s): %s", analyzer.name, exc)
+            notes.append(str(exc) if isinstance(exc, AnalyzerError) else "The mistakes could not be grouped into kinds in this run.")
+    slips = {c.code: c.slip for c in new}
+    mapping = _register_categories(new, categories)
+    for i, code in codes.items():
+        it = result[i]
+        if it.status in (st.NO_ISSUE, st.UNKNOWN):
+            continue
+        slip = slips.get(code)
+        code = mapping.get(code, code)
+        if code in categories:
+            it.misconception_code = code
+            if slip is not None:
+                it.status = st.FOLLOWUP if slip else st.LIKELY
+    for it in result.values():
+        if it.status == st.LIKELY and it.misconception_code is None:
+            it.status = st.FOLLOWUP
+
+
 def diagnose_items(
     inputs: list[DiagnosisInput],
     analyzer: AnswerAnalyzer,
     context: AnalysisContext | None = None,
-    batch_size: int = BATCH_SIZE,
+    batch_size: int | None = None,
     notes: list[str] | None = None,
+    progress: Callable[[int], None] | None = None,
+    phase: Callable[[str], None] | None = None,
 ) -> DiagnosisResult:
     context = context or AnalysisContext()
-    batch_size = max(1, batch_size)
+    batch_size = max(1, batch_size or getattr(analyzer, "batch_size", BATCH_SIZE))
     notes = notes if notes is not None else []
     anon: dict[Any, str] = {}
     categories: dict[str, Category] = {}
     result: dict[int, ItemDiagnosis] = {}
+    grouped_later = hasattr(analyzer, "categorize")
 
     by_question: dict[Any, list[int]] = defaultdict(list)
     for i, inp in enumerate(inputs):
@@ -242,7 +284,7 @@ def diagnose_items(
                 out = analyzer.analyze(request)
             except Exception as exc:
                 logger.exception("Answer analysis failed (%s) for %s: %s", analyzer.name, q.question_label, exc)
-                note = f"Some answers to {q.question_label} could not be analyzed."
+                note = str(exc) if isinstance(exc, AnalyzerError) else f"Some answers to {q.question_label} could not be analyzed."
                 if note not in notes:
                     notes.append(note)
                 out = None
@@ -254,23 +296,33 @@ def diagnose_items(
                         continue
                     code = d.category_code
                     code = mapping.get(code, code) if code else None
-                    result[i] = _analyzed_item(inputs[i], d, code if code in categories else None)
+                    result[i] = _analyzed_item(inputs[i], d, code if code in categories else None, grouped_later)
             for i in batch:
                 if i not in result:
                     result[i] = _failed_item(inputs[i])
+            if progress:
+                progress(len(result))
 
+    if grouped_later:
+        _group_mistakes(analyzer, inputs, result, categories, context, notes, phase)
     items = [result[i] for i in range(len(inputs))]
     aggregate_patterns(items)
     used = {it.misconception_code for it in items if it.misconception_code}
     return DiagnosisResult(items, [c for c in categories.values() if c.code in used])
 
 
-def run_assessment_diagnosis(db: Session, assessment: Assessment, analyzer: AnswerAnalyzer | None = None) -> dict:
+def run_assessment_diagnosis(
+    db: Session,
+    assessment: Assessment,
+    analyzer: AnswerAnalyzer | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    phase: Callable[[str], None] | None = None,
+) -> dict:
     analyzer = analyzer or get_answer_analyzer()
     if analyzer is None:
         raise AnalyzerUnavailableError(
-            "Answer analysis is not set up yet — this part of Learning Radar is being rebuilt. "
-            "Your answers are saved and can be analyzed once it is ready."
+            "Answer analysis needs the local model: set HANDWRITING_MODEL (e.g. gemma3:4b) and start Ollama. "
+            "The papers are saved and can be analyzed once it is ready."
         )
     questions = list(assessment.questions)
     q_by_id = {q.id: q for q in questions}
@@ -307,7 +359,8 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, analyzer: Answ
         grade=assessment.school_class.grade,
     )
     notes: list[str] = []
-    res = diagnose_items(inputs, analyzer, context, notes=notes)
+    tick = (lambda done: progress(done, len(inputs))) if progress else None
+    res = diagnose_items(inputs, analyzer, context, notes=notes, progress=tick, phase=phase)
     items = res.items
     failed = sum(1 for it in items if it.source == SOURCE_FAILED)
     analyzed = sum(1 for it in items if it.source == SOURCE_ANALYZED)
@@ -321,6 +374,8 @@ def run_assessment_diagnosis(db: Session, assessment: Assessment, analyzer: Answ
         ans = by_student.get(it.student_ref, {}).get(it.question_ref)
         if ans is not None and it.is_correct is not None:
             ans.is_correct = it.is_correct
+            if it.final_answer:
+                ans.answer = it.final_answer
     db.execute(delete(Diagnosis).where(Diagnosis.question_id.in_(q_by_id.keys())))
     db.execute(delete(ErrorCategory).where(ErrorCategory.assessment_id == assessment.id))
     db.add_all(

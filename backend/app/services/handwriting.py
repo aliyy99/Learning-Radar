@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import re
+import urllib.error
 import urllib.request
 
 from ..config import get_settings
@@ -74,3 +75,24 @@ def transcribe(page) -> str | None:
         logger.warning("Handwriting model failed, falling back to OCR: %s", exc)
         return None
     return _FENCE.sub("", out.get("response", "")).strip()
+
+
+def ask_json(prompt: str, max_tokens: int = 300) -> dict:
+    """A JSON answer from the local model. ConnectionError when it cannot be reached, ValueError when the reply is no JSON object."""
+    try:
+        out = _generate({
+            "prompt": prompt,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0, "num_predict": max_tokens},
+        })
+    except urllib.error.HTTPError as exc:
+        # Ollama answered but failed on this request (it happens now and then with JSON output); worth a retry.
+        raise ValueError(f"The local model failed: {exc}") from exc
+    except Exception as exc:
+        logger.warning("The local model could not be reached: %s", exc)
+        raise ConnectionError(str(exc)) from exc
+    data = json.loads(_FENCE.sub("", out.get("response", "").strip()))
+    if not isinstance(data, dict):
+        raise ValueError("The model's reply is not a JSON object")
+    return data

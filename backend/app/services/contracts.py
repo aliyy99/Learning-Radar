@@ -23,7 +23,6 @@ def _str_list(v):
 
 # Same limits as schemas.QuestionIn / AnswerIn
 _QUESTION_TEXT_MAX, _CORRECT_ANSWER_MAX, _CONCEPT_MAX = 2000, 200, 200
-_ANSWER_MAX, _REASONING_MAX = 500, 2000
 
 
 class ExtractedQuestion(BaseModel):
@@ -55,25 +54,8 @@ class QuestionsOutput(BaseModel):
     _notes = field_validator("notes", mode="before")(_clip(1000))
 
 
-class ExtractedAnswer(BaseModel):
-    question_id: str
-    answer: str = ""
-    reasoning: str = ""
-
-    _qid = field_validator("question_id", mode="before")(_clip(20))
-    _answer = field_validator("answer", mode="before")(_clip(_ANSWER_MAX))
-    _reasoning = field_validator("reasoning", mode="before")(_clip(_REASONING_MAX))
-
-
-class StudentPaperOutput(BaseModel):
-    student_name: str = ""
-    student_code: str = ""
-    answers: list[ExtractedAnswer] = Field(default_factory=list)
-    notes: str = ""
-
-    _name = field_validator("student_name", mode="before")(_clip(100))
-    _code = field_validator("student_code", mode="before")(_clip(20))
-    _notes = field_validator("notes", mode="before")(_clip(1000))
+class AnalyzerError(Exception):
+    """An analyzer failure whose message is meant for the teacher."""
 
 
 # Never "confirmed_pattern": diagnosis_engine assigns it when a category recurs across questions.
@@ -111,8 +93,21 @@ class NewCategory(BaseModel):
     materials: list[str] = Field(default_factory=list)
     steps: list[str] = Field(min_length=1)
     followup_questions: list[str] = Field(default_factory=list)
+    slip: bool | None = None  # set by analyzers that judge the whole group: a careless error, not a misconception
 
     _lists = field_validator("materials", "steps", "followup_questions", mode="before")(_str_list)
+
+
+@dataclass
+class Mistake:
+    """One wrong answer, as handed to an analyzer to group into kinds of mistakes."""
+
+    index: int
+    question_label: str
+    question_text: str
+    correct_answer: str
+    note: str
+    evidence: str
 
 
 class AnswerVerdict(BaseModel):
@@ -124,6 +119,7 @@ class AnswerVerdict(BaseModel):
     explanation: str = Field(min_length=1)
     confidence: float = Field(ge=0.0, le=1.0)
     recommended_intervention: str = ""
+    final_answer: str = ""  # the student's final answer as the analyzer read it
 
     @field_validator("category_code", mode="before")
     @classmethod

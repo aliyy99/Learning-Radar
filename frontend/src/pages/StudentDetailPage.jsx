@@ -45,8 +45,8 @@ function QuestionDiagnosis({ d }) {
           </div>
           <div>
             <p className="text-xs font-medium text-slate-600">Student's reasoning / working steps</p>
-            <p className="mt-1 rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 italic text-slate-800">
-              {d.reasoning ? `“${d.reasoning}”` : 'No reasoning written.'}
+            <p className="mt-1 whitespace-pre-line rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-800">
+              {d.reasoning || 'No reasoning written.'}
             </p>
           </div>
         </div>
@@ -59,12 +59,6 @@ function QuestionDiagnosis({ d }) {
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Possible explanation</p>
             <p className="mt-1 text-slate-800">{d.explanation}</p>
           </div>
-          {issue && (
-            <div className="rounded-lg bg-blue-50 p-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-blue-800">Recommended intervention</p>
-              <p className="mt-1 text-blue-950">{d.recommendation}</p>
-            </div>
-          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <ConfidenceMeter value={d.confidence} />
             {issue && <span className="text-xs text-slate-500">{st.hint}</span>}

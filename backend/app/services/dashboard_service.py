@@ -11,7 +11,8 @@ from .recommendation_service import build_recommendations
 
 DISCLAIMERS = [
     "Diagnoses are hypotheses about possible misconceptions, not definitive judgments. The final decision belongs to the teacher.",
-    "Error categories and confidence scores are produced by AI for this assessment; they are estimates, not measured diagnostic accuracy.",
+    "Each solution is read from the paper and judged by a local AI model, which also names the kinds of mistakes. "
+    "It can be wrong; confidence scores are estimates, not measured diagnostic accuracy.",
     "Groups are not a permanent trait of the student; they only show the learning need in this assessment.",
 ]
 
@@ -154,6 +155,7 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
         "summary": {
             "class_size": len(students),
             "students_with_answers": len(answered_students),
+            "students_with_papers": len({p.student_id for p in assessment.answer_sheets if p.student_id is not None}),
             "analyzed_students": len(analyzed),
             "no_issue_students": no_issue_count,
             "students_with_findings": len(strongest),

@@ -182,6 +182,12 @@ def _read_image(image: bytes):
     return "\n".join(line.text for line in lines), confidence, arr, lines
 
 
+def read(image: bytes) -> tuple[str, float, Any]:
+    """Text, confidence (0-1) and the upright page of one image."""
+    text, confidence, upright, _ = _read_image(image)
+    return text, confidence, upright
+
+
 def layout(image: bytes) -> tuple[Any, list[Line]]:
     _, _, upright, lines = _read_image(image)
     return upright, lines
