@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -14,8 +13,7 @@ from .worksheet_text import fold, follows, question_start, squash
 PAD = 0.012
 MIN_BAND = 0.03
 ANCHOR_MATCH = 0.75
-
-Locator = Callable[[object, list[int]], "dict[int, tuple[int, int]] | None"]
+MIN_GAP = 0.012
 
 
 @dataclass
@@ -24,29 +22,29 @@ class Crop:
     page: int
     top: int
     bottom: int
-    method: str  # ocr | model | page (whole page, the area was not found) | single (one-question assessment)
+    method: str  # ocr | gap (blank band between work) | page (area not found) | single (one-question assessment)
 
 
 @dataclass
 class _Start:
     number: int
     top: int
-    bottom: int | None
     method: str
     y: float  # top of the line that starts the solution, for ordering checks
 
 
 def prepare(content: DocumentContent, with_layout: bool) -> list[PageRead]:
-    """Page reads with an upright image for every page that can be shown, including text-layer PDF pages."""
+    """An upright image for every page that can be shown; OCR lines only when solutions must be told apart."""
     pages = []
-    for page, read in zip(content.pages, ocr.read_pages(content)):
-        if read.image is None and page.preview is not None:
-            if with_layout:
-                image, lines = ocr.layout(page.preview)
-            else:
-                image, lines = _decode(page.preview), []
-            read = PageRead(read.text, image, lines)
-        pages.append(read)
+    for page in content.pages:
+        data = page.image or page.preview
+        if data is None:
+            pages.append(PageRead(page.text))
+        elif not with_layout:
+            pages.append(PageRead(page.text, _decode(data)))
+        else:
+            image, lines = ocr.layout(data)
+            pages.append(PageRead(page.text or "\n".join(line.text for line in lines), image, lines))
     return pages
 
 
@@ -58,14 +56,20 @@ def _decode(data: bytes):
         return np.asarray(img.convert("RGB"))
 
 
-def ink_extent(image) -> tuple[int, int]:
-    """Rows from the first to the last line with ink, padded; the whole page when nothing stands out."""
+def _ink_rows(image):
     import numpy as np
 
     gray = image.mean(axis=2)
     # Relative to the paper's own brightness, so a grey photo still separates ink from paper.
     threshold = min(128.0, float(np.median(gray[::4, ::4])) - 50)
-    rows = np.flatnonzero((gray < threshold).mean(axis=1) > 0.002)
+    return (gray < threshold).mean(axis=1) > 0.002
+
+
+def ink_extent(image) -> tuple[int, int]:
+    """Rows from the first to the last line with ink, padded; the whole page when nothing stands out."""
+    import numpy as np
+
+    rows = np.flatnonzero(_ink_rows(image))
     h = image.shape[0]
     if not len(rows):
         return 0, h
@@ -109,7 +113,7 @@ def _ocr_starts(lines: list[Line], height: int, numbers: set[int], expected: lis
         if not (follows(n, last) or n in expected):
             continue
         pad = max(int(0.5 * (line.y1 - line.y0)), int(PAD * height))
-        starts.append(_Start(n, max(0, int(line.y0) - pad), None, "ocr", line.y0))
+        starts.append(_Start(n, max(0, int(line.y0) - pad), "ocr", line.y0))
         last = n
     return starts, last
 
@@ -140,14 +144,47 @@ def _anchored_starts(lines: list[Line], height: int, anchors: dict[int, str], mi
                 best, best_score = line, score
         if best is not None:
             pad = max(int(best.y1 - best.y0), int(PAD * height))
-            found.append(_Start(n, max(0, int(best.y0) - pad), None, "ocr", best.y0))
+            found.append(_Start(n, max(0, int(best.y0) - pad), "ocr", best.y0))
     return found
 
 
-def locate_solutions(pages: list[PageRead], numbers: set[int], locate: Locator | None = None) -> list[Crop]:
+def _blank_bands(image, from_top: bool) -> list[tuple[int, int]]:
+    """(row where ink resumes, height of the blank band above it), for bands tall enough to separate work."""
+    import numpy as np
+
+    ink = _ink_rows(image)
+    rows = np.flatnonzero(ink)
+    if not len(rows):
+        return []
+    jumps = np.flatnonzero(np.diff(rows) > max(2, int(MIN_GAP * len(ink))))
+    bands = [(int(rows[j + 1]), int(rows[j + 1] - rows[j])) for j in jumps]
+    # The first ink only competes when the page opens with a question, not with the previous one's work.
+    return [(int(rows[0]), len(ink)), *bands] if from_top else bands
+
+
+def _gap_starts(image, missing: list[int], starts: list[_Start], from_top: bool) -> list[_Start]:
+    """Places numbers neither OCR nor the transcript could pin down at the widest blank bands, in question order."""
+    h = image.shape[0]
+    bands = _blank_bands(image, from_top)
+    found: list[_Start] = []
+    groups: dict[tuple[float, float], list[int]] = {}
+    for n in sorted(missing):
+        groups.setdefault(_between(starts, n, h), []).append(n)
+    for (lo, hi), group in groups.items():
+        # Work right after the previous start belongs to it, so a band must leave room for that start's own lines.
+        inside = [b for b in bands if (lo < 0 or lo + MIN_BAND * h < b[0]) and b[0] < hi]
+        widest = sorted(sorted(inside, key=lambda b: -b[1])[: len(group)])
+        if len(widest) < len(group):
+            continue
+        pad = int(PAD * h)
+        found += [_Start(n, max(0, y - pad), "gap", y) for n, (y, _) in zip(group, widest)]
+    return found
+
+
+def locate_solutions(pages: list[PageRead], numbers: set[int]) -> list[Crop]:
     if len(numbers) == 1:
         (only,) = numbers
-        return [Crop(only, i, *ink_extent(p.image), "single") for i, p in enumerate(pages) if p.image is not None]
+        return [Crop(only, i, 0, p.image.shape[0], "single") for i, p in enumerate(pages) if p.image is not None]
 
     crops: list[Crop] = []
     done: set[int] = set()
@@ -166,16 +203,13 @@ def locate_solutions(pages: list[PageRead], numbers: set[int], locate: Locator |
         if missing:
             starts += _anchored_starts(page.lines, h, anchors, missing, starts)
             missing = [n for n in missing if n not in {s.number for s in starts}]
-        if missing and locate is not None:
-            ranges = locate(page.image, missing) or {}
-            for n in missing:
-                if n not in ranges:
-                    continue
-                top, bottom = ranges[n][0] * h // 1000, ranges[n][1] * h // 1000
-                lo, hi = _between(starts, n, h)
-                # The model's positions are rough: one that contradicts the question order is not used.
-                if lo < top < hi:
-                    starts.append(_Start(n, top, bottom, "model", top))
+        found = {s.number for s in starts}
+        # A number OCR misread but whose neighbours were found on this page must be between them.
+        skipped = [n for n in numbers if n not in done and n not in found and n < max(found, default=0)]
+        missing = sorted({*missing, *skipped})
+        if missing:
+            first = next((squash(x) for x in page.text.splitlines() if x.strip()), "")
+            starts += _gap_starts(page.image, missing, starts, question_start(first, None) is not None)
             missing = [n for n in missing if n not in {s.number for s in starts}]
         starts.sort(key=lambda s: s.top)
 
@@ -185,8 +219,7 @@ def locate_solutions(pages: list[PageRead], numbers: set[int], locate: Locator |
         if current is not None and first_top - ink_top >= MIN_BAND * h:
             crops.append(Crop(current, i, ink_top, first_top, "ocr"))
         for k, s in enumerate(starts):
-            end = starts[k + 1].top if k + 1 < len(starts) else max(ink_bottom, s.top + int(MIN_BAND * h))
-            bottom = min(s.bottom, end) if s.bottom is not None else end
+            bottom = starts[k + 1].top if k + 1 < len(starts) else max(ink_bottom, s.top + int(MIN_BAND * h))
             if bottom > s.top:
                 crops.append(Crop(s.number, i, s.top, min(bottom, h), s.method))
         crops.extend(Crop(n, i, 0, h, "page") for n in missing)

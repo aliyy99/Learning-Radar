@@ -16,7 +16,7 @@ function TrashIcon() {
   )
 }
 
-// Answers are read from the uploaded papers and saved on the server; the table only shows each student's paper.
+// Papers are saved with each question's solution cut out; the handwriting is not read here.
 export default function AnswerEntryPage() {
   const { assessmentId } = useParams()
   const navigate = useNavigate()
@@ -30,7 +30,7 @@ export default function AnswerEntryPage() {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [docOpen, setDocOpen] = useState(true)
-  const [docStudent, setDocStudent] = useState('') // '' = none chosen; the server then matches the name on the paper
+  const [docStudent, setDocStudent] = useState('') // '' = none chosen; the paper then waits for a student
   const [reading, setReading] = useState(false)
   const [docError, setDocError] = useState(null)
   const [docLog, setDocLog] = useState([])
@@ -75,13 +75,12 @@ export default function AnswerEntryPage() {
       const files = await prepareDocuments(fileList)
       const res = await api.answersFromDocument(assessmentId, { files, student_id: chosen?.id ?? null })
       const list = await reload()
-      const notes = res.notes.filter((n) => !n.includes('choose the student'))
       if (res.student_id == null) {
-        log(res.name_on_paper || 'Unrecognized paper', 'waiting for you to choose the student', notes)
+        log('Paper', 'waiting for you to choose the student', res.notes)
       } else {
         const s = studentById.get(res.student_id)
         const sheet = list.find((x) => x.id === res.sheet_id)
-        log(studentLabel(s), `${foundText(sheet)}${res.student_detected ? ' (student recognized from the paper)' : ''}`, notes)
+        log(studentLabel(s), foundText(sheet), res.notes)
         setStatus({ tone: 'success', text: `The paper of ${studentLabel(s)} was saved. Use the buttons in the table to see the solutions.` })
       }
       setDocStudent('')
@@ -175,7 +174,7 @@ export default function AnswerEntryPage() {
       <PageHeader
         eyebrow={`Step 2 / 3 · ${assessment.data.class_name}`}
         title="Student answers"
-        subtitle="Upload each student's paper (PDF, a scan or a photo). Every solution is cut out by the question number the student wrote next to it, and the answers are saved for the analysis. Use the buttons next to a student to look at their work."
+        subtitle="Upload each student's paper (PDF, a scan or a photo). Every solution is cut out by the question number the student wrote next to it. Use the buttons next to a student to look at their work."
         actions={
           <>
             <Button variant={docOpen ? 'primary' : 'secondary'} onClick={() => setDocOpen((o) => !o)} disabled={busy}>
@@ -243,11 +242,9 @@ export default function AnswerEntryPage() {
         {pending.map((sheet) => (
           <Notice key={sheet.id} tone="warn">
             <p>
-              A paper with {sheet.answer_count} answer(s)
-              {sheet.name_on_paper ? ` (name on the paper: “${sheet.name_on_paper}”)` : ''} could not be matched to a
-              student. Whose paper is this?
+              A paper was uploaded without a student. Whose paper is this?
             </p>
-            <div className="mt-2">{solutionButtons(sheet, 'Unrecognized paper')}</div>
+            <div className="mt-2">{solutionButtons(sheet, 'Paper')}</div>
             <div className="mt-2 flex flex-wrap gap-2">
               <select
                 aria-label="Student for the paper"

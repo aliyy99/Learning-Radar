@@ -61,8 +61,11 @@ def create(
             if q is None or image is None or c.bottom <= c.top:
                 continue
             seq = seqs[c.number] = seqs.get(c.number, -1) + 1
-            name = f"q{c.number}-{seq}.jpg"
-            _save_jpeg(image[c.top : c.bottom], folder / name)
+            if c.top == 0 and c.bottom >= image.shape[0]:
+                name = sheet.pages[c.page].path
+            else:
+                name = f"q{c.number}-{seq}.jpg"
+                _save_jpeg(image[c.top : c.bottom], folder / name)
             sheet.crops.append(SolutionCrop(
                 question_id=q.id, page_index=c.page, seq=seq, top=c.top, bottom=c.bottom, path=name, method=c.method
             ))
