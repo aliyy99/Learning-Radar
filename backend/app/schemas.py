@@ -46,7 +46,7 @@ class StudentOut(ORM):
 
 class QuestionIn(BaseModel):
     question_text: str = Field(min_length=1, max_length=2000)
-    correct_answer: str = Field(min_length=1, max_length=200)
+    correct_answer: str = Field(default="", max_length=200)
     concept: str = Field(default="", max_length=200)
 
 

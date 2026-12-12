@@ -39,6 +39,7 @@ def get_answer_analyzer() -> AnswerAnalyzer | None:
 
 JOB_LABELS = {
     "question_reading": "Reading questions from documents",
+    "answer_solving": "Finding the correct answers of the questions",
     "answer_analysis": "Analyzing answers",
     "mistake_grouping": "Naming and grouping the kinds of mistakes",
 }
@@ -56,5 +57,9 @@ def engine_status() -> dict[str, dict]:
     from . import gemini
 
     grouping = gemini.models()[0] if gemini.enabled() and gemini.models() else getattr(engines["answer_analysis"], "name", None)
+    out["answer_solving"] = {
+        "ready": gemini.enabled(), "engine": gemini.models()[0] if gemini.enabled() and gemini.models() else None,
+        "label": JOB_LABELS["answer_solving"],
+    }
     out["mistake_grouping"] = {"ready": grouping is not None, "engine": grouping, "label": JOB_LABELS["mistake_grouping"]}
     return out

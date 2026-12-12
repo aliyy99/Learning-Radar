@@ -8,17 +8,16 @@ import { prepareDocuments } from '../utils/documents'
 const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2'
 
 const SOURCE_BADGE = {
-  solved: { text: 'Answer calculated automatically — check it', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
-  unknown: { text: 'Correct answer needed', cls: 'bg-red-50 text-red-700 ring-red-200' },
+  solved: { text: 'Answer found by Gemini — check it', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  unknown: { text: 'Gemini will solve it during the analysis', cls: 'bg-slate-50 text-slate-600 ring-slate-200' },
   on_page: { text: 'From document', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
 }
 
 function CustomQuestionItem({ index, q, onChange, onRemove }) {
   const set = (k) => (e) => onChange({ ...q, [k]: e.target.value, ...(k === 'correct_answer' ? { answer_source: 'checked' } : {}) })
-  const missing = !q.correct_answer.trim()
-  const badge = SOURCE_BADGE[missing ? 'unknown' : q.answer_source]
+  const badge = SOURCE_BADGE[q.correct_answer.trim() ? q.answer_source : 'unknown']
   return (
-    <li className={`rounded-lg border p-3 text-sm ${missing ? 'border-red-300' : 'border-slate-200'}`}>
+    <li className="rounded-lg border border-slate-200 p-3 text-sm">
       <div className="mb-2 flex items-center gap-2">
         <span className="text-xs font-semibold text-slate-500">Question {index + 1}</span>
         {badge && <span className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${badge.cls}`}>{badge.text}</span>}
@@ -29,7 +28,7 @@ function CustomQuestionItem({ index, q, onChange, onRemove }) {
       <textarea aria-label={`Question ${index + 1} text`} value={q.question_text} onChange={set('question_text')} rows={2} className="w-full rounded-md border border-slate-300 px-2 py-1" />
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <label className="block text-xs text-slate-600">
-          Correct answer
+          Correct answer (optional)
           <input aria-label={`Question ${index + 1} correct answer`} value={q.correct_answer} onChange={set('correct_answer')} className="mt-0.5 w-full rounded-md border border-slate-300 px-2 py-1 font-mono text-sm text-slate-900" />
         </label>
         <label className="block text-xs text-slate-600">
@@ -61,7 +60,6 @@ export default function AssessmentCreatePage() {
   }, [classes.data, classId])
 
   const total = custom.length
-  const missingAnswers = custom.filter((q) => !q.correct_answer.trim()).length
 
   async function addFromDocument(fileList) {
     setReading(true)
@@ -75,8 +73,8 @@ export default function AssessmentCreatePage() {
       const solved = res.questions.filter((q) => q.answer_source === 'solved').length
       const unknown = res.questions.filter((q) => q.answer_source === 'unknown').length
       const parts = [`${res.questions.length} question(s) read from the document.`]
-      if (solved) parts.push(`${solved} answer(s) were calculated automatically — check them.`)
-      if (unknown) parts.push(`${unknown} question(s) need a correct answer.`)
+      if (solved) parts.push(`${solved} answer(s) were found by Gemini — check them.`)
+      if (unknown) parts.push(`${unknown} question(s) have no answer yet; Gemini solves them when the analysis runs.`)
       if (res.notes) parts.push(res.notes)
       setReadNote({ tone: solved || unknown ? 'warn' : 'success', text: parts.join(' ') })
     } catch (err) {
@@ -110,7 +108,7 @@ export default function AssessmentCreatePage() {
   if (classes.loading) return <Spinner />
 
   const canSubmit =
-    !busy && !reading && classId && total > 0 && !missingAnswers && custom.every((q) => q.question_text.trim()) &&
+    !busy && !reading && classId && total > 0 && custom.every((q) => q.question_text.trim()) &&
     subject.trim() && topic.trim()
 
   return (
@@ -152,9 +150,6 @@ export default function AssessmentCreatePage() {
             <Button className="w-full" onClick={submit} disabled={!canSubmit}>
               {busy ? 'Creating…' : `Start assessment (${total} questions) →`}
             </Button>
-            {missingAnswers > 0 && (
-              <p className="text-xs text-red-700">Write the correct answer for {missingAnswers} of your question(s) first.</p>
-            )}
             <ErrorBox error={error} />
           </div>
         </Card>
@@ -162,7 +157,8 @@ export default function AssessmentCreatePage() {
         <div className="space-y-6 lg:col-span-2">
           <Notice>
             Every answer is analyzed by <b>AI</b>: it decides whether the answer is correct (equivalent forms are accepted) and groups the
-            errors it finds into categories created from your students' answers. Write the correct answer clearly. A wrong answer alone does
+            errors it finds into categories created from your students' answers. Questions without an answer are solved by Gemini; check
+            the answers it finds and correct them if needed. A wrong answer alone does
             not prove a misconception; the analysis also considers the student's reasoning and their answers to the other questions.
           </Notice>
 

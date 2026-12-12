@@ -123,9 +123,11 @@ export function AnalysisProgress({ job }) {
       ? 'Waiting for another analysis to finish…'
       : job.phase === 'reading'
         ? 'Reading the solutions on the papers'
-        : job.phase === 'grouping'
-          ? 'Grouping the mistakes and writing activities'
-          : 'Checking the answers'
+        : job.phase === 'solving'
+          ? 'Gemini is finding the correct answers'
+          : job.phase === 'grouping'
+            ? 'Grouping the mistakes and writing activities'
+            : 'Checking the answers'
   const p = job.total ? Math.round((100 * job.done) / job.total) : 0
   return (
     <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900" role="status">
@@ -134,7 +136,7 @@ export function AnalysisProgress({ job }) {
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-300 border-t-brand" />
           {label}
         </span>
-        {job.total > 0 && job.phase !== 'grouping' && (
+        {job.total > 0 && job.phase !== 'grouping' && job.phase !== 'solving' && (
           <span className="tabular-nums text-xs">
             {job.done} / {job.total}
           </span>

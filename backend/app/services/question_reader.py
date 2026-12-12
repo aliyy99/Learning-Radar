@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from . import arithmetic
 from .contracts import ExtractedQuestion, QuestionsOutput
 from .documents import DocumentContent
 from .ocr import page_texts
@@ -46,10 +45,6 @@ def parse_questions(text: str) -> QuestionsOutput:
             continue
         answer = answer or seg.answer_key.get(block.number, "")
         source = "on_page" if answer else "unknown"
-        if not answer:
-            solved = arithmetic.solve(question_text)
-            if solved:
-                answer, source = solved, "solved"
         questions.append(ExtractedQuestion(question_text=question_text, correct_answer=answer, answer_source=source))
     return QuestionsOutput(questions=questions)
 
@@ -62,7 +57,5 @@ class RuleQuestionReader:
         notes = []
         if content.image_pages:
             notes.append("Scanned pages and photos were read with OCR; check the questions.")
-        if out.questions and not any(q.answer_source == "on_page" for q in out.questions):
-            notes.append("No answer key was found in the document.")
         out.notes = " ".join(notes)
         return out

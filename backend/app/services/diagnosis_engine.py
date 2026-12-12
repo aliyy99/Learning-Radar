@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..models import Assessment, Diagnosis, ErrorCategory, StudentAnswer
-from . import statuses as st
+from . import answer_solver, gemini, statuses as st
 from .contracts import AnalyzerError, AnswerItem, AnswerVerdict, Mistake, NewCategory, QuestionAnalysisRequest
 from .engines import AnswerAnalyzer, get_answer_analyzer
 
@@ -259,6 +259,16 @@ def diagnose_items(
                 result[i] = _blank_item(inp)
             else:
                 to_analyze.append(i)
+        if to_analyze and not inputs[to_analyze[0]].correct_answer.strip():
+            for i in to_analyze:
+                result[i] = _failed_item(inputs[i])
+            notes.append(
+                f"{inputs[to_analyze[0]].question_label} has no correct answer, so its answers were not checked. "
+                "Run the analysis again to let Gemini solve it."
+            )
+            if progress:
+                progress(len(result))
+            continue
         for start in range(0, len(to_analyze), batch_size):
             batch = to_analyze[start : start + batch_size]
             ref_to_index = {anon.setdefault(inputs[i].student_ref, f"A{len(anon) + 1:02d}"): i for i in batch}
@@ -311,6 +321,27 @@ def diagnose_items(
     return DiagnosisResult(items, [c for c in categories.values() if c.code in used])
 
 
+def _solve_unanswered(db: Session, assessment: Assessment, questions: list, notes: list[str], phase) -> None:
+    unanswered = [q for q in questions if not q.correct_answer.strip()]
+    if not unanswered:
+        return
+    if phase:
+        phase("solving")
+    try:
+        answers, _ = answer_solver.solve(
+            [q.question_text for q in unanswered],
+            subject=assessment.subject, topic=assessment.topic, grade=assessment.school_class.grade,
+        )
+    except gemini.GeminiError as exc:
+        logger.warning("Gemini could not solve the questions: %s", exc)
+        notes.append(f"Gemini could not find the correct answers ({exc}).")
+        return
+    for q, answer in zip(unanswered, answers):
+        if answer:
+            q.correct_answer = answer
+    db.commit()
+
+
 def run_assessment_diagnosis(
     db: Session,
     assessment: Assessment,
@@ -325,6 +356,8 @@ def run_assessment_diagnosis(
             "The papers are saved and can be analyzed once it is ready."
         )
     questions = list(assessment.questions)
+    notes: list[str] = []
+    _solve_unanswered(db, assessment, questions, notes, phase)
     q_by_id = {q.id: q for q in questions}
     students = list(assessment.school_class.students)
 
@@ -358,7 +391,6 @@ def run_assessment_diagnosis(
         topic=assessment.topic,
         grade=assessment.school_class.grade,
     )
-    notes: list[str] = []
     tick = (lambda done: progress(done, len(inputs))) if progress else None
     res = diagnose_items(inputs, analyzer, context, notes=notes, progress=tick, phase=phase)
     items = res.items
