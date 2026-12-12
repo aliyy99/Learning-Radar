@@ -11,8 +11,8 @@ from .recommendation_service import build_recommendations
 
 DISCLAIMERS = [
     "Diagnoses are hypotheses about possible misconceptions, not definitive judgments. The final decision belongs to the teacher.",
-    "Each solution is read from the paper and judged by a local AI model, which also names the kinds of mistakes. "
-    "It can be wrong; confidence scores are estimates, not measured diagnostic accuracy.",
+    "Each solution is read from the paper with OCR and judged by an AI model (Gemini), which also names the kinds of mistakes. "
+    "It can be wrong, so check the answers it marks.",
     "Groups are not a permanent trait of the student; they only show the learning need in this assessment.",
 ]
 
@@ -45,7 +45,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             "question_id": r.question_id,
             "misconception_code": r.misconception_code,
             "status": r.status,
-            "confidence": r.confidence,
             "source": r.source,
         }
         for r in rows
@@ -105,7 +104,6 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             "diagnosis_id": r.id,
             "status": r.status,
             "misconception_code": r.misconception_code,
-            "confidence": r.confidence,
         }
     student_rows = []
     for sid in analyzed:
@@ -114,7 +112,7 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
             continue
         cells = []
         for q in questions:
-            cell = matrix[sid].get(q.id, {"status": ST.UNKNOWN, "misconception_code": None, "confidence": None})
+            cell = matrix[sid].get(q.id, {"status": ST.UNKNOWN, "misconception_code": None})
             cells.append({"question_id": q.id, "is_correct": (sid, q.id) in correct_set, **cell})
         codes = strongest.get(sid, {})
         candidates = list(codes.values()) + ([unclear[sid]] if sid in unclear else [])

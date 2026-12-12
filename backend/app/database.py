@@ -53,6 +53,10 @@ def _migrate() -> None:
         if "bank_key" in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE questions DROP COLUMN bank_key"))
+    if "diagnoses" in insp.get_table_names():
+        if "confidence" in {c["name"] for c in insp.get_columns("diagnoses")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE diagnoses DROP COLUMN confidence"))
     if "assessments" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("assessments")}
         if "learning_objective" in cols:

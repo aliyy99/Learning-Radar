@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -170,7 +170,6 @@ class Diagnosis(Base):
     misconception_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
     evidence: Mapped[str] = mapped_column(Text, default="")
     explanation: Mapped[str] = mapped_column(Text, default="")
-    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(30))
     recommendation: Mapped[str] = mapped_column(Text, default="")
     # analyzed | blank | failed | llm (results of the removed cloud LLM)

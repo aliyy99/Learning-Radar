@@ -122,7 +122,6 @@ class DiagnosisOut(ORM):
     misconception_name: str = ""
     evidence: str
     explanation: str
-    confidence: float | None
     status: str
     recommendation: str
     source: str

@@ -5,7 +5,6 @@ import {
   ButtonLink,
   Card,
   CodeBadge,
-  ConfidenceMeter,
   ErrorBox,
   Notice,
   PageHeader,
@@ -59,10 +58,7 @@ function QuestionDiagnosis({ d }) {
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Possible explanation</p>
             <p className="mt-1 text-slate-800">{d.explanation}</p>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ConfidenceMeter value={d.confidence} />
-            {issue && <span className="text-xs text-slate-500">{st.hint}</span>}
-          </div>
+          {issue && <p className="text-xs text-slate-500">{st.hint}</p>}
         </div>
       </div>
     </article>

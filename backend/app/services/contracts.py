@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -13,14 +12,6 @@ def _clip(limit: int):
     return clip
 
 
-def _str_list(v):
-    if v is None:
-        return []
-    if isinstance(v, str):
-        return [v] if v.strip() else []
-    return [str(x).strip() for x in v if str(x).strip()]
-
-
 # Same limits as schemas.QuestionIn / AnswerIn
 _QUESTION_TEXT_MAX, _CORRECT_ANSWER_MAX, _CONCEPT_MAX = 2000, 200, 200
 
@@ -28,7 +19,7 @@ _QUESTION_TEXT_MAX, _CORRECT_ANSWER_MAX, _CONCEPT_MAX = 2000, 200, 200
 class ExtractedQuestion(BaseModel):
     question_text: str = Field(min_length=1)
     correct_answer: str = ""
-    # on_page: in the document · solved: worked out, teacher must check · unknown: teacher fills it in
+    # on_page: in the document · solved: by Gemini, teacher should check · unknown: Gemini solves it later
     answer_source: Literal["on_page", "solved", "unknown"] = "unknown"
     concept: str = ""
 
@@ -53,84 +44,3 @@ class QuestionsOutput(BaseModel):
 
     _notes = field_validator("notes", mode="before")(_clip(1000))
 
-
-class AnalyzerError(Exception):
-    """An analyzer failure whose message is meant for the teacher."""
-
-
-# Never "confirmed_pattern": diagnosis_engine assigns it when a category recurs across questions.
-AnswerStatus = Literal["likely_misconception", "needs_followup", "no_issue_detected", "unknown"]
-
-
-@dataclass
-class AnswerItem:
-    student_id: str  # anonymous reference like "A07", never the student's name or code
-    answer: str
-    reasoning: str = ""
-
-
-@dataclass
-class QuestionAnalysisRequest:
-    question_id: str
-    question_text: str
-    correct_answer: str
-    answers: list[AnswerItem]
-    concept: str = ""
-    subject: str = ""
-    topic: str = ""
-    grade: int | None = None
-    existing_categories: list[dict] = field(default_factory=list)
-    next_category_code: str = "C1"
-
-
-class NewCategory(BaseModel):
-    code: str = Field(min_length=1)
-    name: str = Field(min_length=1)
-    description: str = Field(min_length=1)
-    activity_title: str = Field(min_length=1)
-    method: str = ""
-    duration_minutes: int = Field(default=15, ge=1, le=180)
-    materials: list[str] = Field(default_factory=list)
-    steps: list[str] = Field(min_length=1)
-    followup_questions: list[str] = Field(default_factory=list)
-    slip: bool | None = None  # set by analyzers that judge the whole group: a careless error, not a misconception
-
-    _lists = field_validator("materials", "steps", "followup_questions", mode="before")(_str_list)
-
-
-@dataclass
-class Mistake:
-    """One wrong answer, as handed to an analyzer to group into kinds of mistakes."""
-
-    index: int
-    question_label: str
-    question_text: str
-    correct_answer: str
-    note: str
-    evidence: str
-
-
-class AnswerVerdict(BaseModel):
-    student_id: str
-    is_correct: bool
-    status: AnswerStatus
-    category_code: str | None = None
-    evidence: str = Field(min_length=1)
-    explanation: str = Field(min_length=1)
-    confidence: float = Field(ge=0.0, le=1.0)
-    recommended_intervention: str = ""
-    final_answer: str = ""  # the student's final answer as the analyzer read it
-
-    @field_validator("category_code", mode="before")
-    @classmethod
-    def _empty_code_to_none(cls, v):
-        if v is None:
-            return None
-        v = str(v).strip()
-        return None if v.lower() in ("", "null", "none") else v
-
-
-class QuestionAnalysis(BaseModel):
-    question_id: str = ""
-    new_categories: list[NewCategory] = Field(default_factory=list)
-    diagnoses: list[AnswerVerdict] = Field(min_length=1)

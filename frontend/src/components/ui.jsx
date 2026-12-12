@@ -91,19 +91,6 @@ export function CodeBadge({ code, name }) {
   )
 }
 
-export function ConfidenceMeter({ value }) {
-  if (value === null || value === undefined) return <span className="text-xs text-slate-500">Confidence: —</span>
-  const p = Math.round(value * 100)
-  return (
-    <div className="flex items-center gap-2" title="The AI's own confidence estimate — not measured diagnostic accuracy.">
-      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">
-        <div className="h-full rounded-full bg-ev-likely" style={{ width: `${p}%` }} />
-      </div>
-      <span className="text-xs tabular-nums text-slate-600">Estimated confidence {p}%</span>
-    </div>
-  )
-}
-
 export function AnalysisModeBadge() {
   return (
     <span
