@@ -148,11 +148,16 @@ def _group(items: list[Item], context: Context, notes: list[str], phase) -> list
         logger.warning("Gemini could not group the mistakes: %s", exc)
         notes.append(f"The mistakes could not be grouped into kinds in this run ({exc}).")
         return []
-    slip = {c.code: c.slip for c in categories}
+    kind = {c.code: c.kind for c in categories}
     for it, code in zip(wrong, codes):
         if code:
             it.code = code
-            it.status = st.FOLLOWUP if slip[code] else st.LIKELY
+            it.status = st.FOLLOWUP if kind[code] == "slip" else st.LIKELY
+    try:
+        answer_analysis.verify_followups(categories, context)
+    except gemini.GeminiError as exc:
+        logger.warning("Gemini could not check the follow-up questions: %s", exc)
+        notes.append("The answers of the follow-up questions could not be double-checked in this run.")
     return categories
 
 
@@ -162,12 +167,9 @@ def _mark_patterns(items: list[Item]) -> None:
         if it.code:
             by_kind[(it.student_id, it.code)].append(it)
     for group in by_kind.values():
-        labels = sorted({it.label for it in group})
-        if len(labels) < MIN_QUESTIONS_FOR_PATTERN:
-            continue
-        for it in group:
-            it.status = st.CONFIRMED
-            it.evidence = f"{it.evidence} The same kind of mistake was seen in {len(labels)} different questions ({', '.join(labels)})."
+        if len({it.question.id for it in group}) >= MIN_QUESTIONS_FOR_PATTERN:
+            for it in group:
+                it.status = st.CONFIRMED
 
 
 def _save(db: Session, assessment: Assessment, items: list[Item], categories: list[Category]) -> None:
@@ -180,7 +182,9 @@ def _save(db: Session, assessment: Assessment, items: list[Item], categories: li
     db.execute(delete(Diagnosis).where(Diagnosis.question_id.in_(q_ids)))
     db.execute(delete(ErrorCategory).where(ErrorCategory.assessment_id == assessment.id))
     db.add_all(
-        ErrorCategory(assessment_id=assessment.id, code=c.code, name=c.name, description=c.description, activity=c.activity)
+        ErrorCategory(
+            assessment_id=assessment.id, code=c.code, name=c.name, description=c.description, kind=c.kind, activity=c.activity
+        )
         for c in categories
     )
     db.add_all(

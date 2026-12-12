@@ -189,7 +189,8 @@ class ErrorCategory(Base):
     code: Mapped[str] = mapped_column(String(10))
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
-    # {title, method, duration_minutes, materials[], steps[], followup_questions[]}
+    kind: Mapped[str] = mapped_column(String(20), default="misconception")  # misconception | slip
+    # {title, method, duration_minutes, materials[], steps[], followup_questions[{question, answer, error_answer}]}
     activity: Mapped[dict] = mapped_column(JSON, default=dict)
 
     assessment: Mapped[Assessment] = relationship(back_populates="categories")

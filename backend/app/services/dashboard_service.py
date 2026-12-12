@@ -32,7 +32,7 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
 
     rows = diagnosis_rows(db, assessment)
     categories = [
-        {"code": c.code, "name": c.name, "description": c.description, "activity": c.activity or {}}
+        {"code": c.code, "name": c.name, "description": c.description, "kind": c.kind, "activity": c.activity or {}}
         for c in assessment.categories
     ]
     cat_name = {c["code"]: c["name"] for c in categories}
@@ -168,7 +168,7 @@ def build_dashboard(db: Session, assessment: Assessment) -> dict:
         "groups": groups,
         "students": student_rows,
         "categories": categories,
-        "recommendations": build_recommendations(dist, categories, assessment.school_class.name),
+        "recommendations": build_recommendations(categories, rows, answers, s_by_id, {q.id: f"Q{q.order}" for q in questions}),
         "disclaimers": DISCLAIMERS,
     }
 

@@ -36,15 +36,25 @@ Questions:
 Mistakes:
 {mistakes}
 
-Group the mistakes by the underlying error: the idea or skill the student got wrong, not the question or the topic. Mistakes with the same underlying error belong together even when they are in different questions or worded differently; mistakes about different ideas go into different groups. Put every mistake number in exactly one group.
+Group the mistakes by the idea the student misunderstood, not by the question or the topic, so that one short lesson fixes each group. Mistakes about the same idea belong together even when they are in different questions or the wrong procedure differs; mistakes about different ideas go into different groups. Careless errors go into their own groups, apart from misunderstandings. Put every mistake number in exactly one group.
 For each group write:
 - name: a short, specific name of the error that a teacher would recognise (3-7 words), for example "Reading 'less than' as addition"
 - description: one sentence that explains the error in general terms
 - kind: "misconception" if it comes from a misunderstanding, "slip" if it is a careless error
-- activity: a short classroom activity for grade {grade} students that fixes this error, with title, method, duration_minutes (10-40), materials, steps (3-6 short steps) and followup_questions (2-3 short questions that check understanding)
+- activity: what the teacher does with these students.
+  For a misconception: a classroom activity for grade {grade} (10-40 minutes) that builds the right idea and starts from the students' own wrong examples above.
+  For a slip: a short checking routine (5-10 minutes) the student can use on their own work, not a reteaching lesson.
+  Give title, method, duration_minutes, materials, steps (3-6 short steps) and followup_questions: 2-3 new questions that show whether the error is gone, each with its correct answer and the answer a student who still makes this error would give.
 Write everything in English.
 Reply with JSON only, in this shape:
-{{"groups": [{{"name": "", "description": "", "kind": "misconception", "mistakes": [1, 2], "activity": {{"title": "", "method": "", "duration_minutes": 15, "materials": [""], "steps": [""], "followup_questions": [""]}}}}]}}"""
+{{"groups": [{{"name": "", "description": "", "kind": "misconception", "mistakes": [1, 2], "activity": {{"title": "", "method": "", "duration_minutes": 15, "materials": [""], "steps": [""], "followup_questions": [{{"question": "", "answer": "", "error_answer": ""}}]}}}}]}}"""
+
+_VERIFY_PROMPT = """You are an experienced {subject} teacher (grade {grade}, topic: {topic}). Check this answer key: solve each question yourself, then say whether the given answer is correct.
+
+{items}
+
+Reply with JSON only, in this shape:
+{{"results": [{{"number": 1, "correct": true, "answer": "<the correct answer>"}}]}}"""
 
 _MAX_WORK = 2000
 
@@ -81,7 +91,7 @@ class Category:
     code: str
     name: str
     description: str
-    slip: bool
+    kind: str  # misconception | slip
     activity: dict = field(default_factory=dict)
 
 
@@ -158,7 +168,7 @@ def group_mistakes(mistakes: list[Mistake], context: Context) -> tuple[list[Cate
             code=code,
             name=name,
             description=_text(g, "description", 400) or name,
-            slip=_text(g, "kind").lower().startswith("slip"),
+            kind="slip" if _text(g, "kind").lower().startswith("slip") else "misconception",
             activity=_activity(g.get("activity") if isinstance(g.get("activity"), dict) else {}, name),
         ))
     if not categories:
@@ -177,5 +187,32 @@ def _activity(data: dict, name: str) -> dict:
         "duration_minutes": minutes,
         "materials": _items(data, "materials"),
         "steps": _items(data, "steps") or ["Ask the student to explain the solution aloud and stop at the first wrong step."],
-        "followup_questions": _items(data, "followup_questions"),
+        "followup_questions": _followups(data.get("followup_questions")),
     }
+
+
+def _followups(rows) -> list[dict]:
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        row = row if isinstance(row, dict) else {"question": row}
+        question = _text(row, "question", 400)
+        if question:
+            out.append({"question": question, "answer": _text(row, "answer", 200), "error_answer": _text(row, "error_answer", 200)})
+    return out
+
+
+def verify_followups(categories: list[Category], context: Context) -> None:
+    """Has Gemini solve every follow-up question again and corrects the answers it finds wrong; GeminiError when it cannot answer."""
+    rows = [q for c in categories for q in c.activity["followup_questions"] if q["answer"]]
+    if not rows:
+        return
+    items = "\n\n".join(f"{n}. {q['question']}\nGiven answer: {q['answer']}" for n, q in enumerate(rows, 1))
+    data, _ = gemini.ask_json(_VERIFY_PROMPT.format(**context.fields(), items=items))
+    for r in data.get("results") or []:
+        if not isinstance(r, dict) or _flag(r.get("correct")) is not False or not _text(r, "answer"):
+            continue
+        try:
+            q = rows[int(r.get("number")) - 1]
+        except (TypeError, ValueError, IndexError):
+            continue
+        q["answer"] = _text(r, "answer", 200)

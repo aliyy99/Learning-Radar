@@ -57,6 +57,10 @@ def _migrate() -> None:
         if "confidence" in {c["name"] for c in insp.get_columns("diagnoses")}:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE diagnoses DROP COLUMN confidence"))
+    if "error_categories" in insp.get_table_names():
+        if "kind" not in {c["name"] for c in insp.get_columns("error_categories")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE error_categories ADD COLUMN kind VARCHAR(20) NOT NULL DEFAULT 'misconception'"))
     if "assessments" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("assessments")}
         if "learning_objective" in cols:
